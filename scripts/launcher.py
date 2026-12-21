@@ -151,9 +151,12 @@ UI_HERO = (FACE, 34, "bold")
 UI_NUMBER = (FACE, 19, "bold")
 MONO = ("Consolas", 12)
 
+ATTACCHI_CASA = "attacchi_casa"      # worked out, not on file: see counted()
+
 TILES = (
     (diario.MURI, "Muri migliorati"),
-    (diario.ATTACCHI, "Attacchi"),
+    (ATTACCHI_CASA, "Attacchi principale"),
+    (diario.ATTACCHI_COSTRUTTORE, "Attacchi secondario"),
     (diario.SPESO, "Speso nei muri"),
     (diario.ORO, "Oro guadagnato"),
     (diario.ELISIR, "Elisir guadagnato"),
@@ -164,6 +167,13 @@ FOOTNOTE = (
     (diario.RECUPERI, "recuperi"),
     (diario.RIAVVII, "riavvii del gioco"),
 )
+
+
+def counted(counts: dict, key: str) -> int:
+    """One number of a day's tally, the main village's attacks included."""
+    if key == ATTACCHI_CASA:
+        return diario.home_attacks(counts)
+    return int(counts.get(key, 0))
 
 
 def console_python() -> str:
@@ -1074,7 +1084,7 @@ class Launcher:
     def _refresh_tally(self) -> None:
         today = diario.today()
         for key, number in self.tiles.items():
-            number.configure(text=spaced(int(today.get(key, 0))))
+            number.configure(text=spaced(counted(today, key)))
         self.footnote.configure(text="   ·   ".join(
             f"{spaced(int(today.get(key, 0)))} {title}"
             for key, title in FOOTNOTE))
@@ -1113,14 +1123,15 @@ class Launcher:
 
 
 HISTORY_COLUMNS = (
-    ("giorno", "Giorno", 118, "w"),
-    (diario.ATTACCHI, "Attacchi", 70, "e"),
-    (diario.MURI, "Muri", 55, "e"),
-    (diario.ORO, "Oro", 100, "e"),
-    (diario.ELISIR, "Elisir", 100, "e"),
-    (diario.SPESO, "Speso in muri", 108, "e"),
-    (diario.TEMPO, "Tempo", 72, "e"),
-    ("muri_ora", "Muri/ora", 72, "e"),
+    ("giorno", "Giorno", 108, "w"),
+    (ATTACCHI_CASA, "Att. princ.", 68, "e"),
+    (diario.ATTACCHI_COSTRUTTORE, "Att. second.", 78, "e"),
+    (diario.MURI, "Muri", 48, "e"),
+    (diario.ORO, "Oro", 88, "e"),
+    (diario.ELISIR, "Elisir", 88, "e"),
+    (diario.SPESO, "Speso in muri", 98, "e"),
+    (diario.TEMPO, "Tempo", 64, "e"),
+    ("muri_ora", "Muri/ora", 64, "e"),
 )
 WEEKDAYS = ("lun", "mar", "mer", "gio", "ven", "sab", "dom")
 
@@ -1153,9 +1164,9 @@ def history_rows(days: list[tuple[str, dict]]) -> list[tuple[str, list[str]]]:
                                            counts.get(diario.TEMPO))
                            or "\u2014")
                 continue
-            value = counts.get(key, 0)
+            value = counted(counts, key)
             out.append(diario.duration(value) if key == diario.TEMPO
-                       else spaced(int(value)))
+                       else spaced(value))
         return out
 
     def total(selected) -> dict:
@@ -1230,6 +1241,7 @@ class HistoryTable(ctk.CTkFrame):
 
 
 def main() -> int:
+    diario.recover_builder_attacks()
     ctk.set_appearance_mode("dark")
     root = ctk.CTk()
     app = Launcher(root)

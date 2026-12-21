@@ -559,6 +559,7 @@ def one_builder_round(device, adb, bank, kill, args, save) -> None:
                                    save=save if args.foto else None)
         if done is not None:
             diario.add(diario.ATTACCHI)
+            diario.add(diario.ATTACCHI_COSTRUTTORE)
             log("   attacco chiuso con la resa" if done["resa"]
                 else "   attacco finito senza resa")
         return
@@ -566,6 +567,7 @@ def one_builder_round(device, adb, bank, kill, args, save) -> None:
     if done is None:
         return
     diario.add(diario.ATTACCHI)
+    diario.add(diario.ATTACCHI_COSTRUTTORE)
     log(f"   attacco finito: {done['streghe']} streghe e {done['eroe']} eroi "
         f"in {done['meta']} meta'")
 

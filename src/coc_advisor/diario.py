@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import tempfile
 import time
 from datetime import date
@@ -16,7 +17,8 @@ from pathlib import Path
 DEFAULT_PATH = Path(__file__).resolve().parent.parent.parent / "stato" / "diario.json"
 
 MURI = "muri"
-ATTACCHI = "attacchi"
+ATTACCHI = "attacchi"           # both villages together
+ATTACCHI_COSTRUTTORE = "attacchi_costruttore"   # the Builder Base's share
 SCARTATI = "villaggi_scartati"
 ORO = "oro_guadagnato"
 ELISIR = "elisir_guadagnato"
@@ -30,6 +32,7 @@ TEMPO = "secondi_di_gioco"
 LABELS = {
     MURI: "muri migliorati",
     ATTACCHI: "attacchi fatti",
+    ATTACCHI_COSTRUTTORE: "di cui nel villaggio secondario",
     SCARTATI: "villaggi scartati",
     ORO: "oro guadagnato",
     ELISIR: "elisir guadagnato",
@@ -37,7 +40,8 @@ LABELS = {
     RECUPERI: "recuperi del cane da guardia",
     RIAVVII: "riavvii del gioco",
 }
-ORDER = (MURI, ATTACCHI, SCARTATI, ORO, ELISIR, SPESO, RECUPERI, RIAVVII)
+ORDER = (MURI, ATTACCHI, ATTACCHI_COSTRUTTORE, SCARTATI, ORO, ELISIR, SPESO,
+         RECUPERI, RIAVVII)
 
 
 def _today() -> str:
@@ -75,6 +79,10 @@ def add(counter: str, amount: int = 1, *, path: Path | None = None) -> bool:
     data = load(path)
     day = data.setdefault(_today(), {})
     day[counter] = int(day.get(counter, 0)) + int(amount)
+    return _write(path, data)
+
+
+def _write(path: Path, data: dict) -> bool:
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
         handle, temporary = tempfile.mkstemp(dir=str(path.parent), suffix=".json")
@@ -100,6 +108,53 @@ def add(counter: str, amount: int = 1, *, path: Path | None = None) -> bool:
                 os.unlink(temporary)
             except OSError:
                 pass
+
+
+def home_attacks(counts: dict) -> int:
+    """The attacks made in the main village: all but the Builder Base's."""
+    return max(0, int(counts.get(ATTACCHI, 0))
+               - int(counts.get(ATTACCHI_COSTRUTTORE, 0)))
+
+
+# What the log says when an attack in the Builder Base is over.
+BUILDER_DONE = re.compile(r"attacco finito: \d+ streghe|attacco chiuso con la "
+                          r"resa|attacco finito senza resa")
+
+
+def builder_attacks_in(log_text: str) -> int:
+    """Builder Base attacks in one day's log, up to midnight.
+
+    A run that goes past midnight keeps writing in the same file: the clock
+    jumping back to 00 is where the day ends.
+    """
+    found, last = 0, ""
+    for line in log_text.splitlines():
+        stamp = line[:8]
+        if re.fullmatch(r"\d\d:\d\d:\d\d", stamp):
+            if last[:2] == "23" and stamp[:2] == "00":
+                break
+            last = stamp
+        found += bool(BUILDER_DONE.search(line))
+    return found
+
+
+def recover_builder_attacks(path: Path | None = None) -> None:
+    """Fill in the Builder Base's share for days counted before it existed."""
+    path = Path(path or DEFAULT_PATH)
+    data = load(path)
+    changed = False
+    for day, counts in data.items():
+        log_file = path.parent / f"log-{day}.txt"
+        if ATTACCHI_COSTRUTTORE in counts or not log_file.exists():
+            continue
+        found = builder_attacks_in(
+            log_file.read_text(encoding="utf-8", errors="replace"))
+        if found:
+            counts[ATTACCHI_COSTRUTTORE] = min(found,
+                                               int(counts.get(ATTACCHI, 0)))
+            changed = True
+    if changed:
+        _write(path, data)
 
 
 def today(path: Path | None = None) -> dict:
