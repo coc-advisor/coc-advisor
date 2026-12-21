@@ -14,14 +14,16 @@ PRIMA DI TUTTO, SU QUEL PC
 
 AVVIARLO
 
-  Estrai lo zip dove vuoi (per esempio sul Desktop) e fai doppio clic su
-  avvia.bat.
+  Metti scarica-e-avvia.bat dove vuoi (per esempio sul Desktop) e fai
+  doppio clic. Scarica il bot nella cartella coc-advisor accanto a se' e lo
+  apre.
 
   La prima volta prepara tutto da solo: cerca Python, crea la cartella .venv
   e scarica le librerie. Serve internet, qualche minuto. Se Python non c'e'
   te lo dice e ti spiega come installarlo; poi rifai doppio clic.
 
-  Dalla seconda volta in poi avvia.bat apre direttamente il launcher.
+  Usa sempre scarica-e-avvia.bat: a ogni avvio controlla se c'e' una
+  versione nuova, la installa e apre il launcher.
 
   Nel launcher premi Avvia: riavvia Clash, dezooma e fa i controlli
   (lettura dello schermo, tocchi, risorse). Se un controllo non passa, non
@@ -37,18 +39,13 @@ AVVIARLO
 AGGIORNARE UNA VERSIONE GIA' INSTALLATA
 
   1. Nel launcher premi Ferma e chiudi la finestra.
-  2. Estrai lo zip nuovo nello STESSO posto dove avevi estratto il vecchio
-     (cosi' la cartella coc-advisor finisce sopra quella che c'e' gia').
-     Quando Windows chiede cosa fare con i file che esistono gia',
-     scegli "Sostituisci i file nella destinazione".
-  3. Doppio clic su avvia.bat.
-
-  Restano come sono: la cartella .venv (niente reinstallazione),
-  impostazioni.json se l'avevi creato, e i contatori in stato\.
+  2. Metti scarica-e-avvia.bat ACCANTO alla cartella coc-advisor che hai
+     gia' (nella stessa posizione, non dentro).
+  3. Doppio clic. Non serve cancellare niente: restano impostazioni,
+     contatori e log.
 
   Se qualcosa non torna, ricomincia pulito: cancella la cartella
-  coc-advisor (prima copia a parte impostazioni.json, se c'e'), estrai lo
-  zip e fai doppio clic su avvia.bat, che reinstalla tutto da solo.
+  coc-advisor e rifai doppio clic su scarica-e-avvia.bat.
 
 
 SE QUALCOSA NON VA

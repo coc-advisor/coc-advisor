@@ -241,13 +241,13 @@ def go_home(device, kill, *, log=print, limit: float = HOME_WAIT) -> bool:
     return False
 
 
-def one_round(device, kill, *, log=print, save=None) -> dict | None:
-    """Battle -> Find Now -> attack -> Return Home. None if it never started."""
+def _find_opponent(device, kill, *, log=print) -> bool:
+    """From the Builder Base to the attack screen. False if it never came."""
     frame = device.screenshot()
     if bb.which_village(frame) != bb.BUILDER:
         _tap_green_middle(device, frame, kill, log=log)
         if not go_home(device, kill, log=log):
-            return None
+            return False
 
     log("   cerco un avversario nella Base del Costruttore")
     device.press(*BATTLE_BUTTON)
@@ -258,10 +258,15 @@ def one_round(device, kill, *, log=print, save=None) -> dict | None:
     while time.time() < deadline:
         kill.sleep(3.0)
         if bb.bar_is_up(device.screenshot()):
-            break
-    else:
-        log("   la schermata d'attacco non e' comparsa: non premo altro")
-        go_home(device, kill, log=log)
+            return True
+    log("   la schermata d'attacco non e' comparsa: non premo altro")
+    go_home(device, kill, log=log)
+    return False
+
+
+def one_round(device, kill, *, log=print, save=None) -> dict | None:
+    """Battle -> Find Now -> attack -> Return Home. None if it never started."""
+    if not _find_opponent(device, kill, log=log):
         return None
 
     done = run(device, kill, log=log, save=save)
@@ -273,4 +278,123 @@ def one_round(device, kill, *, log=print, save=None) -> dict | None:
         device.press(*where)
         kill.sleep(3.0)
     go_home(device, kill, log=log)
+    return done
+
+
+# -- one card, then surrender ---------------------------------------------
+#
+# The user's second strategy (21/12), for elixir only: every attack pays some
+# even at 0%, so put one card down, give up, go home, again. It loses
+# trophies, which is why the launcher asks how many rounds to do.
+SURRENDER = (114, 626)          # red, bottom left, once the battle is on
+SURRENDER_OK = (974, 579)       # green, in the "Surrender?" window
+CARD_THEN_SURRENDER = (0.5, 1.5)
+ASK_WAIT = (0.8, 1.6)           # the window slides in
+FARM_SPREAD = 55                # how far from a corner the card may land
+SURRENDER_TRIES = 3
+
+
+def _press_near(device, point, dx: int, dy: int) -> None:
+    """Somewhere on a button, not always its middle."""
+    device.press(point[0] + random.randint(-dx, dx),
+                 point[1] + random.randint(-dy, dy))
+
+
+def farm_spot() -> tuple[int, int]:
+    """Anywhere around one of the four corners, clear of the gem buttons."""
+    while True:
+        x, y = random.choice(list(CORNERS.values()))
+        x += random.randint(-FARM_SPREAD, FARM_SPREAD)
+        y += random.randint(-FARM_SPREAD, 20)
+        if not inside_gem_button(x, y):
+            return x, y
+
+
+def surrender(device, kill, *, log=print, save=None) -> bool:
+    """Surrender, Okay, and wait for the result. True once it is showing."""
+    for attempt in range(SURRENDER_TRIES):
+        _press_near(device, SURRENDER, 55, 14)
+        kill.sleep(random.uniform(*ASK_WAIT))
+        if save:
+            save(device.screenshot(), f"bb-resa-{attempt + 1}")
+        _press_near(device, SURRENDER_OK, 80, 25)
+        for _look in range(4):
+            kill.sleep(random.uniform(1.2, 2.0))
+            if bb.result_screen(device.screenshot()) is not None:
+                return True
+        log("   la resa non e' passata: riprovo")
+    return False
+
+
+def farm_round(device, kill, *, log=print, save=None) -> dict | None:
+    """One attack given up on purpose. None if it never started."""
+    if not _find_opponent(device, kill, log=log):
+        return None
+    cards = [c for c in bb.read_bar(device.screenshot())
+             if c.hero or c.state == bb.IN_HAND]
+    if not cards:
+        log("   nessuna carta da schierare")
+        go_home(device, kill, log=log)
+        return None
+    x, y = farm_spot()
+    _place(device, cards[0], x, y, kill)
+    wait = random.uniform(*CARD_THEN_SURRENDER)
+    log(f"   una carta in ({x},{y}), mi arrendo dopo {wait:.1f}s")
+    kill.sleep(wait)
+    given_up = surrender(device, kill, log=log, save=save)
+    if not given_up:
+        log("   non riesco ad arrendermi: aspetto la fine della battaglia")
+        wait_out(device, kill, log=log)
+    where = bb.result_screen(device.screenshot())
+    if save:
+        save(device.screenshot(), "bb-resa-esito")
+    if where is not None:
+        device.press(*where)
+        kill.sleep(random.uniform(2.5, 3.5))
+    go_home(device, kill, log=log)
+    return {"resa": given_up}
+
+
+CART_EVERY = 3                  # rounds; the cart fills up in five or six
+CART_COLLECT = (1176, 758)
+CART_CLOSE = (1339, 89)
+# Drags that walk the view towards the cart, at the top of the village.
+LOOK_FOR_CART = ((-250, 300), (-150, 150), (150, 100))
+
+
+def collect_cart(device, kill, *, log=print, save=None) -> bool:
+    """Empty the Elixir Cart into the storage. Free; True if it was done.
+
+    Finding it empty is ordinary: the pay for an attack arrives only when
+    that opponent has finished theirs, so three attacks may still owe all
+    three. Nothing is lost, the next visit finds it.
+    """
+    device.zoom_out(log=log)
+    where = bb.find_cart(device.screenshot())
+    for dx, dy in LOOK_FOR_CART:
+        if where is not None:
+            break
+        x, y = 1000 + random.randint(-30, 30), 300 + random.randint(-20, 20)
+        device.drag(x, y, x + dx, y + dy, 600)
+        kill.sleep(random.uniform(1.4, 2.0))
+        where = bb.find_cart(device.screenshot())
+    if where is None:
+        log("   carretto dell'elisir ancora vuoto: ci riprovo piu' avanti")
+        return False
+    device.press(*where)
+    kill.sleep(random.uniform(1.8, 2.6))
+    frame = device.screenshot()
+    ready = bb.collect_ready(frame)
+    if ready:
+        _press_near(device, CART_COLLECT, 60, 18)
+        kill.sleep(random.uniform(1.6, 2.4))
+        frame = device.screenshot()
+        if save:
+            save(frame, "bb-carretto")
+    done = ready and not bb.collect_ready(frame)
+    log("   carretto dell'elisir svuotato" if done
+        else "   carretto dell'elisir: niente da raccogliere")
+    if bb.which_village(device.screenshot()) != bb.BUILDER:
+        _press_near(device, CART_CLOSE, 10, 10)
+        kill.sleep(1.5)
     return done

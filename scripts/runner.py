@@ -52,6 +52,7 @@ UNSURE = 20          # upgrade's "clicked, but could not read the balance"
 # of the loot away. So walls go one after another until that resource is
 # back down to --min-storage.
 BURST_ABOVE = 8_000_000
+FARM_ROUNDS = 10
 BURST_MAX = 40       # walls in one burst at most, whatever the counters say
 # --pause-auto: every one to three hours, once the round in hand is over, the
 # game is closed for ten to twenty-five minutes and then opened again. Both
@@ -305,7 +306,9 @@ def one_wall(device, bank, kill, args, save, pay, before):
             log(f"   muro migliorato (speso {money(spent)} {pay})")
             # Only a balance that went down is worth carrying on from.
             return after if spent and spent > 0 else None
-        log(f"   esito incerto e saldo {pay} invariato: non lo conto")
+        log("   esito incerto e " + (
+            "il saldo non si rilegge" if spent is None
+            else f"saldo {pay} invariato") + ": non lo conto")
     elif code != upgrade.OK:
         log(f"   niente muro questa volta (codice {code})")
     return None
@@ -500,6 +503,14 @@ def one_builder_round(device, adb, bank, kill, args, save) -> None:
     if not reach_builder_base(device, kill):
         log("   non sono riuscito a raggiungere la Base del Costruttore")
         return
+    if getattr(args, "strategia_costruttore", "streghe") == "elisir":
+        done = bbattack.farm_round(device, kill, log=log,
+                                   save=save if args.foto else None)
+        if done is not None:
+            diario.add(diario.ATTACCHI)
+            log("   attacco chiuso con la resa" if done["resa"]
+                else "   attacco finito senza resa")
+        return
     done = bbattack.one_round(device, kill, log=log, save=save if args.foto else None)
     if done is None:
         return
@@ -615,6 +626,11 @@ def main() -> int:
     ap.add_argument("--strategia", choices=("edrag", "angolo"), default="edrag",
                     help="edrag = draghi elettrici + mongolfiere in fila; "
                          "angolo = tutto in un angolo (la prima versione)")
+    ap.add_argument("--strategia-costruttore", choices=("streghe", "elisir"),
+                    default="streghe",
+                    help="streghe = eroe e streghe notturne; elisir = una "
+                         "carta e poi la resa, per l'elisir (perde trofei: "
+                         "usare con --giri)")
     ap.add_argument("--raffica-sopra", type=int, default=BURST_ABOVE,
                     help="sopra questa cifra di oro o elisir: muri a raffica")
     ap.add_argument("--attesa-dispositivo", type=int, default=8,
@@ -634,6 +650,12 @@ def main() -> int:
     ap.add_argument("--foto", action="store_true",
                     help="salva una cattura ogni 8 s durante la battaglia")
     args = ap.parse_args()
+
+    # Every one of these rounds costs trophies: never without an end.
+    farming = (args.attacca_costruttore
+               and args.strategia_costruttore == "elisir")
+    if farming and args.giri <= 0:
+        args.giri = FARM_ROUNDS
 
     shots = HERE / "captures"
     shots.mkdir(exist_ok=True)
@@ -657,6 +679,9 @@ def main() -> int:
         log(f"timer: mi fermo dopo le "
             f"{time.strftime('%H:%M', time.localtime(args.stop_at))}, a giro "
             f"finito" + (", e chiudo MEmu" if args.chiudi_memu else ""))
+    if farming:
+        log(f"villaggio secondario, solo elisir: {args.giri} giri con resa "
+            f"(si perdono trofei)")
     log(f"muri: lascio {money(args.min_storage)} in cassa, "
         f"a raffica sopra {money(args.raffica_sopra)}")
     watchdog.OTHER_DEVICE_WAIT = args.attesa_dispositivo * 60
@@ -736,6 +761,10 @@ def main() -> int:
                         one_attack_round(device, adb, bank, kill, args, save)
                     if args.attacca_costruttore:
                         one_builder_round(device, adb, bank, kill, args, save)
+                        if turn % bbattack.CART_EVERY == 0:
+                            bbattack.collect_cart(
+                                device, kill, log=log,
+                                save=save if args.foto else None)
                     errors = 0
                     idle = 0 if work_done() != before_work else idle + 1
                     if idle >= IDLE_BEFORE_CHECK and not args.attacca_costruttore:
@@ -765,6 +794,11 @@ def main() -> int:
                     log("timer scaduto: mi fermo qui.")
                     if args.chiudi_memu:
                         memu.stop(adb, log=log)
+                    return 0
+                if args.giri and turn >= args.giri:
+                    if args.attacca_costruttore and turn % bbattack.CART_EVERY:
+                        bbattack.collect_cart(device, kill, log=log)
+                    log(f"fatti i {args.giri} giri richiesti: mi fermo qui.")
                     return 0
                 if next_break and time.time() >= next_break \
                         and break_would_outlast(args.stop_at):

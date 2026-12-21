@@ -331,6 +331,61 @@ def find_boat(frame: np.ndarray) -> tuple[int, int] | None:
     return _find_mark(frame, _boat_mark())
 
 
+# The Elixir Cart: the pay for the attacks lands there, 800 000 at most, and
+# stays until it is collected. Its badge changes (crossed axes, or a drop of
+# elixir) and so does its size with the zoom, so the picture is the body only,
+# tried at several sizes; the purple inside says there is something to take.
+CART_MARK = Path(__file__).resolve().parent / "marks" / "carretto.png"
+CART_SCALES = tuple(s / 100 for s in range(68, 105, 4))
+CART_MIN_SCORE = 0.65           # 0.78 or more when there, under 0.60 when not
+CART_MIN_PURPLE = 0.04
+COLLECT_BOX = (1085, 730, 1268, 790)    # left, top, right, bottom
+
+
+@lru_cache(maxsize=1)
+def _cart_mark() -> np.ndarray | None:
+    return cv2.imread(str(CART_MARK))
+
+
+def find_cart(frame: np.ndarray) -> tuple[int, int] | None:
+    """Where the cart is, if it is on screen with something to collect."""
+    mark = _cart_mark()
+    if mark is None or frame is None:
+        return None
+    grey = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
+    small = cv2.cvtColor(mark, cv2.COLOR_BGR2GRAY)
+    best, box = 0.0, None
+    for scale in CART_SCALES:
+        t = cv2.resize(small, None, fx=scale, fy=scale,
+                       interpolation=cv2.INTER_AREA)
+        _mn, score, _ml, (x, y) = cv2.minMaxLoc(
+            cv2.matchTemplate(grey, t, cv2.TM_CCOEFF_NORMED))
+        if score > best:
+            best, box = score, (x, y, t.shape[1], t.shape[0])
+    if best < CART_MIN_SCORE:
+        return None
+    x, y, w, h = box
+    if _purple_share(frame[y:y + h, x:x + w]) < CART_MIN_PURPLE:
+        return None
+    return x + w // 2, y + h // 2
+
+
+def _purple_share(crop: np.ndarray) -> float:
+    hsv = cv2.cvtColor(crop, cv2.COLOR_BGR2HSV)
+    purple = ((hsv[..., 0] >= 125) & (hsv[..., 0] <= 145)
+              & (hsv[..., 1] >= 110) & (hsv[..., 2] >= 120))
+    return float(purple.mean())
+
+
+def collect_ready(frame: np.ndarray) -> bool:
+    """The cart's window is open and its Collect button is green, not grey."""
+    left, top, right, bottom = COLLECT_BOX
+    hsv = cv2.cvtColor(frame[top:bottom, left:right], cv2.COLOR_BGR2HSV)
+    green = ((hsv[..., 0] >= GREEN_H[0]) & (hsv[..., 0] <= GREEN_H[1])
+             & (hsv[..., 1] >= 110) & (hsv[..., 2] >= 110))
+    return float(green.mean()) >= 0.5
+
+
 def _find_mark(frame, mark) -> tuple[int, int] | None:
     if mark is None or frame is None:
         return None

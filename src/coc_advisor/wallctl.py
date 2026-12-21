@@ -152,6 +152,16 @@ def held_back_by_floor(walls, pay: str, balances: dict,
             f"{_money(floor)} da lasciare in cassa")
 
 
+def was_paid(spent: int, cost: int) -> bool:
+    """Whether the balance fell by the price of the wall.
+
+    Not to the last unit: collectors pay in while the bot is working, and
+    the counter may still be rolling when it is read. On 21/12 a 500 000 wall
+    showed as 499 995 and was left out of the day's tally.
+    """
+    return cost * 0.98 <= spent <= cost
+
+
 def close_panel(device, bank, kill, *, log=print) -> bool:
     """Shut the panel with its own X, and make sure the village is back.
 
@@ -192,7 +202,7 @@ def one_wall(device, bank, kill, pay: str, yes: bool, save,
     # few cheap entries so its walls show either way. Rather than scroll,
     # ask the game to sort the other way round and look again.
     frame = None
-    panel_x, affordable = None, []
+    panel_x, affordable, every_wall = None, [], []
     for cheapest in (True, False):
         if not set_filter(device, kill, find_with, cheapest, log=log):
             close_panel(device, bank, kill, log=log)
@@ -202,6 +212,7 @@ def one_wall(device, bank, kill, pay: str, yes: bool, save,
         if panel_x is None:
             close_panel(device, bank, kill, log=log)
             return NO_PANEL
+        every_wall += walls
         affordable = [r for r in walls
                       if can_pay(frame, panel_x, r, pay, find_with, balances,
                               floor)]
@@ -211,7 +222,7 @@ def one_wall(device, bank, kill, pay: str, yes: bool, save,
             break
         log("   nessun muro con questo ordinamento, provo l'altro")
     if not affordable:
-        log(held_back_by_floor(walls, pay, balances, floor)
+        log(held_back_by_floor(every_wall, pay, balances, floor)
             or "nessun muro pagabile in questa lista")
         close_panel(device, bank, kill, log=log)
         return NO_WALL
@@ -258,7 +269,7 @@ def one_wall(device, bank, kill, pay: str, yes: bool, save,
         log("ESITO INCERTO: non rileggo il saldo")
         return upgrade.UNCERTAIN
     spent = (balances.get(pay) or 0) - after[pay]
-    if spent == row.cost:
+    if was_paid(spent, row.cost):
         log(f"RIUSCITO: {pay} {balances[pay]} -> {after[pay]} (-{spent})")
         return upgrade.OK
     log(f"ESITO INCERTO: speso {spent}, atteso {row.cost}")

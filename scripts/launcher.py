@@ -40,6 +40,7 @@ KEEP_DEFAULT = 200_000
 BURST_DEFAULT = 8_000_000
 OTHER_DEVICE_DEFAULT = 8          # minutes
 LOG_LINES = 1500
+FARM_ROUNDS_DEFAULT = 10
 
 # There used to be a "Spendi davvero" box. A bot like this is meant to
 # spend, so it left the window (the user's call, 20/12) and pressing Avvia is
@@ -99,13 +100,23 @@ BUILDER_STRATEGIES = (
         "altri due secondi e mezzo tutte le altre. Se l'eroe è in "
         "miglioramento parte direttamente con le streghe.\n\n"
         "Se fai tre stelle e si apre la seconda metà del villaggio, ripete "
-        "tutto con le truppe rimaste.",
+        "tutto con le truppe rimaste.\n\n"
+        "Ogni 3 attacchi svuota il carretto dell'elisir.",
         "•  Solo streghe notturne, in tutti i posti.\n"
         "•  Macchina da guerra o elicottero da guerra, se è libero."),
     Strategy(
-        "risorse", "Solo risorse", "In arrivo, non ancora disponibile.",
-        "Sarà un attacco semplice, pensato solo per raccogliere risorse.",
-        "Da definire.", ready=False),
+        "elisir", "Fast Elixir Farm - attack and quit",
+        "Veloce, ma perdi trofei a ogni giro.",
+        "Schiera una carta in un punto a caso, dopo circa un secondo si "
+        "arrende e torna al villaggio. Il gioco paga dell'elisir per ogni "
+        "attacco iniziato, anche allo 0%: nelle prove circa 140 000 a giro.\n\n"
+        "ATTENZIONE: ogni resa fa perdere trofei. Per questo scegli quanti "
+        "giri fare: finiti quelli, il bot si ferma.\n\n"
+        "L'elisir arriva nel carretto in alto nel villaggio, che ne tiene "
+        "800 000. Il bot lo svuota ogni 3 giri e alla fine. Ogni ricompensa "
+        "compare solo quando anche l'avversario ha finito il suo attacco: "
+        "se il carretto è ancora vuoto, il bot riprova più avanti.",
+        "•  Qualsiasi: basta una carta sola, eroe o truppa."),
 )
 
 # -- look -----------------------------------------------------------------
@@ -356,6 +367,7 @@ class Launcher:
         self.walls_on = tk.BooleanVar(value=True)
         self.strategy = tk.StringVar(value="edrag")
         self.builder_strategy = tk.StringVar(value="streghe")
+        self.farm_rounds = tk.IntVar(value=FARM_ROUNDS_DEFAULT)
         self.breaks_on = tk.BooleanVar(value=True)
         self.stay_awake = tk.BooleanVar(value=True)
         self.handle_memu = tk.BooleanVar(value=True)
@@ -413,6 +425,7 @@ class Launcher:
         self._show_page("Attacco")
         self._build_tally(right)
         self._build_log(right)
+        self._arrange()
 
     def _show_page(self, name: str) -> None:
         self.tab.set(name)
@@ -453,9 +466,36 @@ class Launcher:
         label(builder, "Strategia", font=UI_SECTION).pack(anchor="w",
                                                           pady=(14, 0))
         self._strategies(builder, BUILDER_STRATEGIES, self.builder_strategy)
-        label(builder, "Qui il bot attacca soltanto: i muri li migliora nel "
-              "villaggio principale.", font=UI_SMALL, colour=MUTED,
-              wrap=370).pack(anchor="w", pady=(12, 0))
+        self.farm_box = ctk.CTkFrame(builder, fg_color="transparent")
+        row = ctk.CTkFrame(self.farm_box, fg_color="transparent")
+        row.pack(fill="x", padx=(0, 8))
+        label(row, "Quanti giri fare", font=UI_BOLD).pack(side="left")
+        field = NumberField(row, self.farm_rounds, step=1, low=1, high=100,
+                            width=44, unit="giri")
+        field.pack(side="right")
+        self.fields.append(field)
+        label(self.farm_box, "Più giri fai, più trofei perdi. Finiti i giri "
+              "il bot si ferma.", font=UI_SMALL, colour=GOLD,
+              wrap=370).pack(anchor="w", pady=(4, 0))
+        self.builder_note = label(
+            builder, "Qui il bot attacca soltanto: i muri li migliora nel "
+            "villaggio principale.", font=UI_SMALL, colour=MUTED, wrap=370)
+        self.builder_note.pack(anchor="w", pady=(12, 0))
+        self.builder_strategy.trace_add("write",
+                                        lambda *_: self._show_farming())
+        self._show_farming()
+
+    def farming(self) -> bool:
+        return (self.village.get() == BUILDER
+                and self.builder_strategy.get() == "elisir")
+
+    def _show_farming(self) -> None:
+        """How many rounds to do: asked only for the surrender strategy."""
+        if self.builder_strategy.get() == "elisir":
+            self.farm_box.pack(fill="x", pady=(12, 0),
+                               before=self.builder_note)
+        else:
+            self.farm_box.pack_forget()
 
     def _strategies(self, parent, strategies, var) -> None:
         for strategy in strategies:
@@ -651,14 +691,13 @@ class Launcher:
         self.countdown.configure(text=text)
 
     def _build_tally(self, parent) -> None:
-        tally = ctk.CTkFrame(parent, fg_color=PANEL, corner_radius=12)
-        tally.pack(fill="x", pady=(0, 14))
+        self.tally = tally = ctk.CTkFrame(parent, fg_color=PANEL,
+                                          corner_radius=12)
         top = ctk.CTkFrame(tally, fg_color="transparent")
         top.pack(fill="x", padx=18, pady=(12, 0))
         label(top, "Oggi", font=UI_SECTION).pack(side="left")
-        link(top, "Storico dei giorni", self._open_history).pack(side="right")
         self.playtime = label(top, font=UI_SMALL, colour=MUTED)
-        self.playtime.pack(side="right", padx=12)
+        self.playtime.pack(side="right")
 
         numbers = ctk.CTkFrame(tally, fg_color="transparent")
         numbers.pack(fill="x", padx=18, pady=(6, 0))
@@ -687,20 +726,29 @@ class Launcher:
             self.tiles[key] = number
         for column in (1, 2, 3):
             numbers.grid_columnconfigure(column, weight=1, uniform="tile")
-        self.footnote = label(tally, font=UI_SMALL, colour=MUTED)
-        self.footnote.pack(anchor="w", padx=18, pady=(2, 12))
+        foot = ctk.CTkFrame(tally, fg_color="transparent")
+        foot.pack(fill="x", padx=(18, 12), pady=(2, 8))
+        self.footnote = label(foot, font=UI_SMALL, colour=MUTED)
+        self.footnote.pack(side="left")
+        self.history_link = link(foot, "", self._toggle_history)
+        self.history_link.pack(side="right")
+        self.history = HistoryTable(tally)
+        self.history_open = False
 
     def _build_log(self, parent) -> None:
-        top = ctk.CTkFrame(parent, fg_color="transparent")
-        top.pack(fill="x", pady=(0, 6))
-        label(top, "Cosa sta facendo", font=UI_SECTION).pack(side="left")
+        self.log_top = top = ctk.CTkFrame(parent, fg_color="transparent")
+        self.log_open = True
+        self.log_arrow = ctk.CTkButton(
+            top, text="", command=self._toggle_log, font=UI_SECTION,
+            fg_color="transparent", hover_color=FIELD, text_color=INK,
+            height=28, width=20, corner_radius=6)
+        self.log_arrow.pack(side="left")
         link(top, "Apri il log di oggi", self._open_log).pack(side="right")
         link(top, "Pulisci", self._clear_log).pack(side="right", padx=4)
         self.log = ctk.CTkTextbox(
             parent, font=MONO, fg_color=LOG_BG, text_color=INK, wrap="word",
             corner_radius=12, scrollbar_button_color=LINE,
             scrollbar_button_hover_color=MUTED, state="disabled")
-        self.log.pack(fill="both", expand=True)
         for tag, colour in (("time", "#646973"), ("ok", GREEN), ("bad", RED),
                             ("warn", GOLD), ("head", BLUE)):
             self.log.tag_config(tag, foreground=colour)
@@ -708,6 +756,37 @@ class Launcher:
         self._write("Prima di partire il bot riapre il gioco e fa i "
                     "controlli. Per cambiare qualcosa: Ferma, cambia, "
                     "riavvia.\n")
+
+    # -- what the right-hand side shows -----------------------------------
+
+    def _arrange(self) -> None:
+        """The history takes the log's place; the log can also just fold."""
+        for part in (self.tally, self.history, self.log_top, self.log):
+            part.pack_forget()
+        self.history_link.configure(
+            text="Nascondi lo storico  ▲" if self.history_open
+            else "Vedi lo storico  ▼")
+        self.log_arrow.configure(
+            text=("▼" if self.log_open else "▶") + "  Cosa sta facendo")
+        if self.history_open:
+            self.tally.pack(fill="both", expand=True)
+            self.history.pack(fill="both", expand=True, padx=12, pady=(0, 12))
+            return
+        self.tally.pack(fill="x", pady=(0, 14))
+        self.log_top.pack(fill="x", pady=(0, 6))
+        if self.log_open:
+            self.log.pack(fill="both", expand=True)
+            self.log.see("end")
+
+    def _toggle_history(self) -> None:
+        self.history_open = not self.history_open
+        if self.history_open:
+            self.history.refresh()
+        self._arrange()
+
+    def _toggle_log(self) -> None:
+        self.log_open = not self.log_open
+        self._arrange()
 
     # -- state ------------------------------------------------------------
 
@@ -751,6 +830,7 @@ class Launcher:
                 "attacca": self.attack_on, "muri": self.walls_on,
                 "strategia": self.strategy,
                 "strategia_secondario": self.builder_strategy,
+                "giri_elisir": self.farm_rounds,
                 "pause": self.breaks_on,
                 "oro": self.min_gold, "elisir": self.min_elixir,
                 "minimo": self.min_storage, "raffica": self.burst_above,
@@ -800,7 +880,10 @@ class Launcher:
         """The runner and its arguments, from what the window shows."""
         command = [console_python(), "-u", str(RUNNER)]
         if self.village.get() == BUILDER:
-            command.append("--attacca-costruttore")
+            command += ["--attacca-costruttore", "--strategia-costruttore",
+                        self.builder_strategy.get()]
+            if self.farming():
+                command += ["--giri", str(self.farm_rounds.get())]
         else:
             if self.attack_on.get():
                 command += ["--attacca", "--strategia", self.strategy.get()]
@@ -954,6 +1037,8 @@ class Launcher:
         self.footnote.configure(text="   ·   ".join(
             f"{spaced(int(today.get(key, 0)))} {title}"
             for key, title in FOOTNOTE))
+        if self.history_open:
+            self.history.refresh()
         played = today.get(diario.TEMPO)
         self.playtime.configure(
             text=f"tempo di gioco {diario.duration(played)}")
@@ -979,14 +1064,6 @@ class Launcher:
             text="da quando l'hai avviato" if session else
             "media di oggi" if rate else "stima dopo 20 min di gioco")
 
-    def _open_history(self) -> None:
-        if getattr(self, "history", None) is not None \
-                and self.history.winfo_exists():
-            self.history.lift()
-            self.history.refresh()
-            return
-        self.history = HistoryWindow(self.root)
-
     def _on_close(self) -> None:
         if self.process is not None:
             self.stop()
@@ -994,15 +1071,14 @@ class Launcher:
 
 
 HISTORY_COLUMNS = (
-    ("giorno", "Giorno", 170, "w"),
-    (diario.ATTACCHI, "Attacchi", 100, "e"),
-    (diario.MURI, "Muri", 80, "e"),
-    (diario.ORO, "Oro guadagnato", 170, "e"),
-    (diario.ELISIR, "Elisir guadagnato", 175, "e"),
-    (diario.SPESO, "Speso nei muri", 160, "e"),
-    (diario.TEMPO, "Tempo di gioco", 150, "e"),
-    ("muri_ora", "Muri all'ora", 120, "e"),
-    (diario.RIAVVII, "Riavvii", 95, "e"),
+    ("giorno", "Giorno", 118, "w"),
+    (diario.ATTACCHI, "Attacchi", 70, "e"),
+    (diario.MURI, "Muri", 55, "e"),
+    (diario.ORO, "Oro", 100, "e"),
+    (diario.ELISIR, "Elisir", 100, "e"),
+    (diario.SPESO, "Speso in muri", 108, "e"),
+    (diario.TEMPO, "Tempo", 72, "e"),
+    ("muri_ora", "Muri/ora", 72, "e"),
 )
 WEEKDAYS = ("lun", "mar", "mer", "gio", "ven", "sab", "dom")
 
@@ -1060,27 +1136,14 @@ def history_rows(days: list[tuple[str, dict]]) -> list[tuple[str, list[str]]]:
     return rows
 
 
-class HistoryWindow(ctk.CTkToplevel):
+class HistoryTable(ctk.CTkFrame):
     """The tally of every day so far, with two totals on top."""
 
-    def __init__(self, master) -> None:
-        super().__init__(master, fg_color=BG)
-        self.title("coc-advisor \u2014 storico")
-        self.geometry("1180x520")
-        self.minsize(820, 300)
-
-        top = ctk.CTkFrame(self, fg_color="transparent")
-        top.pack(fill="x", padx=20, pady=(16, 0))
-        label(top, "Storico dei giorni", font=UI_TITLE, height=30).pack(
-            side="left")
-        link(top, "Aggiorna", self.refresh).pack(side="right")
-        label(self, "Da mezzanotte a mezzanotte, pause automatiche escluse. "
-              "Prima del 17/12/2026 il tempo di gioco non veniva contato.",
-              font=UI_SMALL, colour=MUTED).pack(anchor="w", padx=20,
-                                                pady=(2, 10))
-
+    def __init__(self, parent) -> None:
+        super().__init__(parent, fg_color="transparent")
+        self.shown: list | None = None
         # Plain ttk: customtkinter has no table. It does not know about the
-        # window's scaling, so the row height is worked out here.
+        # window's scaling, so sizes are worked out here.
         scale = ctk.ScalingTracker.get_window_scaling(self)
         style = ttk.Style(self)
         style.theme_use("clam")
@@ -1088,38 +1151,40 @@ class HistoryWindow(ctk.CTkToplevel):
                         font=(FACE, 10), background=PANEL, foreground=INK,
                         fieldbackground=PANEL, borderwidth=0,
                         bordercolor=PANEL, lightcolor=PANEL, darkcolor=PANEL)
-        style.configure("History.Treeview.Heading", font=(FACE, 10, "bold"),
-                        background=FIELD, foreground=INK, relief="flat",
-                        padding=(6, 6))
-        style.map("History.Treeview.Heading", background=[("active", LINE)])
+        style.configure("History.Treeview.Heading", font=(FACE, 9),
+                        background=PANEL, foreground=MUTED, relief="flat",
+                        borderwidth=0, padding=(4, 6))
+        style.map("History.Treeview.Heading", background=[("active", PANEL)])
         style.map("History.Treeview", background=[("selected", LINE)],
                   foreground=[("selected", INK)])
-
-        frame = ctk.CTkFrame(self, fg_color=PANEL, corner_radius=12)
-        frame.pack(fill="both", expand=True, padx=20, pady=(0, 20))
         self.table = ttk.Treeview(
-            frame, style="History.Treeview", show="headings",
+            self, style="History.Treeview", show="headings", height=4,
             columns=[key for key, *_ in HISTORY_COLUMNS])
         for key, title, width, anchor in HISTORY_COLUMNS:
             self.table.heading(key, text=title, anchor=anchor)
-            self.table.column(key, width=int(width * scale * 0.8),
+            self.table.column(key, width=int(width * scale), minwidth=30,
                               anchor=anchor, stretch=True)
-        bar = ctk.CTkScrollbar(frame, command=self.table.yview,
+        bar = ctk.CTkScrollbar(self, command=self.table.yview, width=12,
                                button_color=LINE, button_hover_color=MUTED)
         self.table.configure(yscrollcommand=bar.set)
-        bar.pack(side="right", fill="y", padx=4, pady=10)
-        self.table.pack(side="left", fill="both", expand=True, padx=(10, 0),
-                        pady=10)
+        bar.pack(side="right", fill="y")
+        self.table.pack(side="left", fill="both", expand=True)
         self.table.tag_configure("total", font=(FACE, 10, "bold"),
                                  foreground=GOLD)
-        self.refresh()
-        self.after(150, self.lift)
+        self.table.tag_configure("odd", background="#23262c")
 
     def refresh(self) -> None:
+        rows = history_rows(diario.days())
+        if rows == self.shown:           # keeps the scroll where it is
+            return
+        top = self.table.yview()[0]
         self.table.delete(*self.table.get_children())
-        for index, (day, cells) in enumerate(history_rows(diario.days())):
+        for index, (day, cells) in enumerate(rows):
+            tag = "total" if index < 2 else "odd" if index % 2 == 0 else ""
             self.table.insert("", "end", values=[day, *cells],
-                              tags=("total",) if index < 2 else ())
+                              tags=(tag,) if tag else ())
+        self.table.yview_moveto(top)
+        self.shown = rows
 
 
 def main() -> int:
