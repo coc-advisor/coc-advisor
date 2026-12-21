@@ -19,7 +19,7 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-from .digits import GOLD_ON_SCENE, WHITE_ON_SCENE, DigitBank
+from .digits import GOLD_ON_SCENE, LOOT_WHITES, DigitBank
 from .resources import UNKNOWN, find_orbs
 
 # The loot panel, as fractions of the frame: it sits under the enemy's name.
@@ -161,6 +161,23 @@ def loot_orbs(frame: np.ndarray) -> int:
     return len({o.resource for o in _loot_column(hits, tolerance)})
 
 
+def _vote(strip: np.ndarray, bank: DigitBank, rules,
+          from_left: bool = True) -> int | None:
+    """What most of the rules read. A tie says nothing rather than guess."""
+    seen: list[int] = []
+    for how in rules:
+        amount, score = bank.read_int(strip, how, min_score=0.0,
+                                      from_left=from_left)
+        if amount is not None and score >= LOOT_MIN_SCORE:
+            seen.append(amount)
+    if not seen:
+        return None
+    ranked = sorted(set(seen), key=seen.count, reverse=True)
+    if len(ranked) > 1 and seen.count(ranked[0]) == seen.count(ranked[1]):
+        return None
+    return ranked[0]
+
+
 def read_loot(frame: np.ndarray, bank: DigitBank) -> Loot:
     """What this village is holding, read beside its orbs."""
     height, width = frame.shape[:2]
@@ -213,13 +230,10 @@ def read_loot(frame: np.ndarray, bank: DigitBank) -> Loot:
                 found[name] = None
                 continue
             strip = strip[:, :max(1, at - CAKE_GAP)]
-        best_amount, best_score = None, 0.0
-        for how in ((GOLD_ON_SCENE,) if doubled
-                    else (WHITE_ON_SCENE, GOLD_ON_SCENE)):
-            amount, score = bank.read_int(strip, how, min_score=0.0)
-            if amount is not None and score > best_score:
-                best_amount, best_score = amount, score
-        found[name] = best_amount if best_score >= LOOT_MIN_SCORE else None
+        # With the bonus up the line already ends at the cupcake, so there is
+        # no scenery on the right to mistake for a number.
+        found[name] = (_vote(strip, bank, (GOLD_ON_SCENE,), from_left=False)
+                       if doubled else _vote(strip, bank, LOOT_WHITES))
     return Loot(found.get("gold"), found.get("elixir"),
                 found.get("dark_elixir"), doubled=doubled)
 

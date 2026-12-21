@@ -491,7 +491,16 @@ FILTER_RESOURCE = {
     "dark_elixir": (1024, 180, 212, 73),
 }
 FILTER_SORT = {False: (567, 548, 210, 74), True: (795, 548, 212, 74)}
+# The six "Type" buttons. Any of them lit hides the walls from the list, so
+# the bot wants them all off.
+FILTER_TYPES = tuple((x, y, w, 74) for y in (320, 408)
+                     for x, w in ((567, 210), (795, 212), (1024, 212)))
 FILTER_LIT_SHARE = 0.5
+# Bare dialog between its buttons: one flat brown, (59-62, 91, 128) in BGR
+# with a spread under 2, where the village behind spreads 38 to 69.
+FILTER_FACE = ((781, 190, 10, 55), (1010, 190, 10, 55), (781, 330, 10, 55),
+               (1010, 420, 10, 55), (1050, 555, 180, 60))
+FILTER_BROWN = (60, 91, 128)
 PANEL_CLOSE = (1573, 29)
 
 
@@ -505,6 +514,27 @@ def _is_lit(frame: np.ndarray, rect: tuple[int, int, int, int]) -> bool:
     lit = ((hsv[:, :, 0] >= HUD_H_MIN) & (hsv[:, :, 0] <= HUD_H_MAX)
            & (hsv[:, :, 1] >= HUD_S_MIN) & (hsv[:, :, 2] >= HUD_V_MIN))
     return float(lit.mean()) >= FILTER_LIT_SHARE
+
+
+def filter_is_open(frame: np.ndarray) -> bool:
+    """Is the filter dialog on screen, whatever it has selected?
+
+    With nothing selected no button is lit, and that used to be taken for a
+    dialog that had not opened: whoever started the bot with the filter clear
+    never got a wall.
+    """
+    for x, y, w, h in FILTER_FACE:
+        patch = frame[y:y + h, x:x + w].reshape(-1, 3).astype(np.float32)
+        if patch.size == 0 or patch.std(axis=0).max() > 12:
+            return False
+        if np.abs(np.median(patch, axis=0) - FILTER_BROWN).max() > 18:
+            return False
+    return True
+
+
+def lit_types(frame: np.ndarray) -> list[tuple[int, int, int, int]]:
+    """The "Type" buttons that are on."""
+    return [rect for rect in FILTER_TYPES if _is_lit(frame, rect)]
 
 
 def filter_centre(rect: tuple[int, int, int, int]) -> Target:

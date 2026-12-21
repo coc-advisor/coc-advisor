@@ -68,6 +68,12 @@ class Binarize:
 PANEL_TEXT = Binarize(v_min=210)
 # White glyph over arbitrary scenery: the resource counters.
 WHITE_ON_SCENE = Binarize(v_min=215, s_max=70, open_kernel=2)
+# The same white, read three ways for the enemy's loot, whose gold figures are
+# cream rather than white. Over the 342 legible screens of 21/12 no single
+# rule read every line, and no line defeated all three.
+LOOT_WHITES = (WHITE_ON_SCENE,
+               Binarize(v_min=200, s_max=80, open_kernel=2),
+               Binarize(v_min=225, s_max=70, open_kernel=2))
 # Yellow glyph over arbitrary scenery: the loot on the search screen while
 # the 2x Loot Bonus is running. Measured on captures/bonus/: hue 28 with a
 # median saturation of 160, where the white rule wants saturation under 70
@@ -192,6 +198,50 @@ def last_run(glyphs: list[Glyph]) -> list[Glyph]:
     return run
 
 
+# Air between two glyphs, over the digit height: 1-2 px inside a group of
+# three, 7-9 px between groups, on digits 17-18 px tall.
+GROUP_GAP_MIN = 0.28
+GROUP_GAP_MAX = 0.85
+
+
+def first_run(glyphs: list[Glyph]) -> list[Glyph] | None:
+    """The number that starts at the left of the strip, or None if unsure.
+
+    The enemy's loot is left-aligned beside its orb, with the village behind
+    it. Reading from the right, as the HUD needs, took a mound of snow to the
+    right of the elixir line for the number: 40% of the elixir readings of
+    21/12 were lost that way, with every digit perfectly legible.
+
+    The number ends at the first blob that is not a digit in line with the
+    others. Two things keep that from cutting a number short: the game writes
+    it in groups of three, so a broken last group is refused; and so is a run
+    with anything at all where the next group would start, because that may
+    be a smudged digit -- 517 461 once came back as 517. From six digits up
+    there is no next group to miss: it would mean hundreds of millions.
+    """
+    if not glyphs:
+        return None
+    first = glyphs[0]
+    groups, run = [1], [first]
+    for g in glyphs[1:]:
+        left = run[-1]
+        gap = (g.x - left.x - left.w) / first.h
+        if gap > GROUP_GAP_MAX:
+            break
+        in_line = abs(g.h - first.h) <= 2 and abs(g.y - first.y) <= 2
+        if not in_line or g.w > 1.3 * first.h:
+            if len(run) < 6 or gap < GROUP_GAP_MIN:
+                return None
+            break
+        if gap >= GROUP_GAP_MIN:
+            groups.append(0)
+        groups[-1] += 1
+        run.append(g)
+    if groups[0] > 3 or any(n != 3 for n in groups[1:]):
+        return None
+    return run
+
+
 class DigitBank:
     """Labelled glyph templates, and classification against them."""
 
@@ -234,14 +284,16 @@ class DigitBank:
         return best_label, best_score
 
     def read(
-        self, bgr: np.ndarray, binarize: Binarize = PANEL_TEXT, min_score: float = 0.55
+        self, bgr: np.ndarray, binarize: Binarize = PANEL_TEXT,
+        min_score: float = 0.55, from_left: bool = False
     ) -> tuple[str, float]:
         """Read a whole strip. Returns the digits and the weakest glyph score.
 
         The weakest score is the one worth checking: a number is only as
         trustworthy as its least certain digit.
         """
-        glyphs = last_run(segment(bgr, binarize))
+        pick = first_run if from_left else last_run
+        glyphs = pick(segment(bgr, binarize))
         if not glyphs:
             return "", 0.0
         digits, worst = [], 1.0
@@ -254,9 +306,10 @@ class DigitBank:
         return "".join(digits), worst
 
     def read_int(
-        self, bgr: np.ndarray, binarize: Binarize = PANEL_TEXT, min_score: float = 0.55
+        self, bgr: np.ndarray, binarize: Binarize = PANEL_TEXT,
+        min_score: float = 0.55, from_left: bool = False
     ) -> tuple[int | None, float]:
-        text, score = self.read(bgr, binarize, min_score)
+        text, score = self.read(bgr, binarize, min_score, from_left)
         if not text or not text.isdigit():
             return None, score
         return int(text), score

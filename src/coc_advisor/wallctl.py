@@ -71,30 +71,53 @@ def village_state(device, bank):
     return frame, balances, read_builders(frame, bank)
 
 
+FILTER_TRIES = 4
+
+
 def set_filter(device, kill, resource: str, cheapest: bool = True,
                *, log=print) -> bool:
-    """Point the panel's filter at one resource, cheapest first."""
-    device.press(*panelctl.FILTER_BUTTON)
-    kill.sleep(SETTLE)
+    """Point the panel's filter at one resource, one sorting, any type.
+
+    Whatever the player left selected, nothing at all included. Every button
+    is read before it is pressed, because pressing one that is on turns it
+    off, and read again afterwards: a tap can be lost.
+    """
     frame = device.screenshot()
-    now_resource, now_cheapest = panelctl.read_filter(frame)
-    if now_resource is None and now_cheapest is None:
+    for _try in range(2):
+        if panelctl.filter_is_open(frame):
+            break
+        device.press(*panelctl.FILTER_BUTTON)
+        kill.sleep(SETTLE)
+        frame = device.screenshot()
+    if not panelctl.filter_is_open(frame):
         log("   il pannello dei filtri non si e' aperto")
         return False
-    for want, have, table, key in (
-        (resource, now_resource, panelctl.FILTER_RESOURCE, resource),
-        (cheapest, now_cheapest, panelctl.FILTER_SORT, cheapest),
-    ):
-        if want != have:
-            target = panelctl.filter_centre(table[key])
+
+    wanted = (resource, cheapest)
+    for _try in range(FILTER_TRIES):
+        got, types = panelctl.read_filter(frame), panelctl.lit_types(frame)
+        if got == wanted and not types:
+            break
+        presses = list(types)
+        if got[0] != resource:
+            presses.append(panelctl.FILTER_RESOURCE[resource])
+        if got[1] != cheapest:
+            presses.append(panelctl.FILTER_SORT[cheapest])
+        for rect in presses:
+            target = panelctl.filter_centre(rect)
             device.press(target.x, target.y)
-            kill.sleep(SETTLE)
-    frame = device.screenshot()
-    got = panelctl.read_filter(frame)
+            kill.sleep(1.0)
+        kill.sleep(SETTLE - 1.0)
+        frame = device.screenshot()
+        if not panelctl.filter_is_open(frame):
+            log("   il pannello dei filtri si e' chiuso da solo")
+            return False
+    got, types = panelctl.read_filter(frame), panelctl.lit_types(frame)
     device.press(*panelctl.FILTER_BUTTON)          # close the dialog
     kill.sleep(SETTLE)
-    if got != (resource, cheapest):
-        log(f"   il filtro e' rimasto su {got}, volevo ({resource}, {cheapest})")
+    if got != wanted or types:
+        log(f"   il filtro e' rimasto su {got}, volevo {wanted}"
+            + (" (e un tipo e' ancora acceso)" if types else ""))
         return False
     log(f"   filtro: {resource}, "
         f"{'dal piu\' economico' if cheapest else 'dal piu\' caro'}")

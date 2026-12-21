@@ -7,12 +7,19 @@ rem doppio clic: scarica da GitHub la versione piu' recente nella cartella
 rem coc-advisor accanto a se', e apre il launcher. Se la versione e' gia'
 rem quella, o se GitHub non risponde, apre quella che c'e'.
 rem Impostazioni, contatori e log non vengono toccati.
+rem Va bene anche dentro la cartella del bot: in quel caso aggiorna quella,
+rem invece di crearne una seconda all'interno.
 
 set "REPO=coc-advisor/coc-advisor"
 set "API=https://api.github.com"
 set "SITO=https://github.com"
 
 set "DEST=%~dp0coc-advisor"
+set "SALTA="
+if exist "%~dp0scripts\launcher.py" set "DEST=%~dp0."
+if exist "%~dp0scripts\launcher.py" set "SALTA=/XF scarica-e-avvia.bat"
+rem La cartella di chi sviluppa il bot non si aggiorna: perderebbe il lavoro.
+if exist "%DEST%\.git" goto :avvia
 set "LAVORO=%TEMP%\coc-advisor-aggiorna"
 set "TAR=%SystemRoot%\System32\tar.exe"
 set "CURL=%SystemRoot%\System32\curl.exe"
@@ -41,7 +48,7 @@ for /d %%D in ("%LAVORO%\nuova\*") do set "ORIGINE=%%D"
 if not defined ORIGINE goto :fail
 if not exist "%ORIGINE%\avvia.bat" goto :fail
 
-robocopy "%ORIGINE%" "%DEST%" /E /R:2 /W:1 /NFL /NDL /NJH /NJS /NP >nul
+robocopy "%ORIGINE%" "%DEST%" /E %SALTA% /R:2 /W:1 /NFL /NDL /NJH /NJS /NP >nul
 if errorlevel 8 goto :fail
 if not exist "%DEST%\stato" mkdir "%DEST%\stato"
 >"%DEST%\stato\versione.txt" echo %NUOVA%

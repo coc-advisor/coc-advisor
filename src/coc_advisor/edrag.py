@@ -180,7 +180,7 @@ def run(device, bank, *, kill=None, log=print, save=None) -> dict:
         return done
     counts = {c.name: army.read_count(frame, c, bank) for c in cards}
     log("   barra: " + ", ".join(
-        f"{c.name.split('_', 1)[1]}" + (f" x{counts[c.name]}" if counts[c.name] else "")
+        f"{c.label}" + (f" x{counts[c.name]}" if counts[c.name] else "")
         for c in cards)
         + ("  (uguale all'attacco prima)" if same else "  (letta tutta)"))
 
@@ -213,7 +213,7 @@ def run(device, bank, *, kill=None, log=print, save=None) -> dict:
         kill.check("schieramento")
         count = counts.get(card.name) or 8
         deploy_line(card, count)
-        log(f"   {card.name.split('_', 1)[1]}: {count} in fila")
+        log(f"   {card.label}: {count} in fila")
         done["carte"] += 1
         kill.sleep(AFTER_LINE)
     save(device.screenshot(), "fila")
@@ -224,7 +224,7 @@ def run(device, bank, *, kill=None, log=print, save=None) -> dict:
     for card in line_cards:
         if army.is_full(frame, card):
             left = army.read_count(frame, card, bank) or 3
-            log(f"   {card.name.split('_', 1)[1]}: {left} rifiutati, li rimetto piu' fuori")
+            log(f"   {card.label}: {left} rifiutati, li rimetto piu' fuori")
             deploy_line(card, left, out=RETRY_OUTWARDS)
             kill.sleep(0.6)
 
@@ -258,7 +258,7 @@ def run(device, bank, *, kill=None, log=print, save=None) -> dict:
             device.press(*card.tap)
             kill.sleep(0.15)
             device.taps([townhall] * n, pause=0.3)
-            log(f"   {card.name.split('_', 1)[1]}: {n} sul municipio")
+            log(f"   {card.label}: {n} sul municipio")
             done["carte"] += 1
     save(device.screenshot(), "pozioni")
 
@@ -297,6 +297,6 @@ def run(device, bank, *, kill=None, log=print, save=None) -> dict:
             device.taps([townhall] * n, pause=0.3)
         else:
             device.taps(line_points(side, centre, n, out=RETRY_OUTWARDS), pause=TAP_PAUSE)
-        log(f"   avanzava {card.name.split('_', 1)[1]} x{n}: schierato")
+        log(f"   avanzava {card.label} x{n}: schierato")
     save(device.screenshot(), "abilita")
     return done

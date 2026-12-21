@@ -2,7 +2,7 @@
 
 The whole strategy, as the user described it on 20/12:
 
-    pick one of the four corners at random, a few pixels off the last one
+    pick the left or the right corner of the field, as far out as it goes
     -> put the hero down there, whichever of the two it is
     -> half a second later, one Night Witch
     -> two and a half seconds later, every witch that is left
@@ -40,6 +40,19 @@ CORNERS = {
 }
 JITTER = 18
 
+# Where the hero and the witches go down, since 21/12: the left and right
+# corners of the field itself, not the edge of the base. The long walk is the
+# point (the user's idea) -- the hero's ability charges on the way and the
+# witches raise more bats before anything shoots at them. The top and bottom
+# corners are off screen and under the troop bar.
+FAR_SPOTS = {
+    "a sinistra": (130, 435),
+    "a destra": (1470, 435),
+}
+FAR_JITTER = (22, 14)
+STEP_IN = 70                 # if the game refuses the spot, this much closer
+STEPS_IN = 3
+
 # Where the gem buttons are before a battle begins. Nothing is ever tapped
 # inside these, whatever the jitter rolls: Boost Army and Boost Heroes both
 # cost gems, and a stray tap there would spend the user's.
@@ -71,6 +84,14 @@ def pick_corner(avoid: str | None = None) -> tuple[str, int, int]:
     return name, x, y
 
 
+def pick_far_spot(avoid: str | None = None) -> tuple[str, int, int]:
+    """One end of the field, nudged a little, never the same twice."""
+    name = random.choice([n for n in FAR_SPOTS if n != avoid])
+    x, y = FAR_SPOTS[name]
+    dx, dy = FAR_JITTER
+    return name, x + random.randint(-dx, dx), y + random.randint(-dy, dy)
+
+
 def _place(device, slot, x: int, y: int, kill) -> None:
     """Select a card, then put it down. Two taps, as the game expects."""
     device.press(slot.x, slot.y)
@@ -86,10 +107,10 @@ def deploy(device, kill, *, log=print, corner: str | None = None) -> dict:
         log("   la barra delle truppe non c'e': non schiero nulla")
         return {"eroe": 0, "streghe": 0, "angolo": None}
 
-    name, x, y = pick_corner(avoid=corner)
+    name, x, y = pick_far_spot(avoid=corner)
     hero = bb.hero_in_hand(frame)
-    log(f"   angolo {name} ({x},{y}), "
-        + (f"eroe in prima posizione" if hero else "nessun eroe: solo streghe"))
+    log(f"   da lontano, {name} ({x},{y}), "
+        + ("eroe in prima posizione" if hero else "nessun eroe: solo streghe"))
 
     placed_hero = 0
     if hero is not None:
@@ -97,8 +118,7 @@ def deploy(device, kill, *, log=print, corner: str | None = None) -> dict:
         placed_hero = 1
         kill.sleep(HERO_THEN_WITCH)
 
-    witches = [s for s in bb.read_bar(device.screenshot())
-               if not s.hero and s.state == bb.IN_HAND]
+    witches = _witches(device)
     if not witches:
         log("   nessuna strega da schierare")
         return {"eroe": placed_hero, "streghe": 0, "angolo": name}
@@ -110,21 +130,36 @@ def deploy(device, kill, *, log=print, corner: str | None = None) -> dict:
     # as long as the finger is down, which is how the user plays it.
     device.hold(x, y, seconds=HOLD_SECONDS)
     kill.sleep(1.0)
-
-    left = [s for s in bb.read_bar(device.screenshot())
-            if not s.hero and s.state == bb.IN_HAND]
-    if len(left) >= len(witches):
-        # The long press did nothing: the corner may not be deployable.
-        log("   il tocco prolungato non ha schierato: riprovo in un altro angolo")
-        name2, x2, y2 = pick_corner(avoid=name)
-        device.hold(x2, y2, seconds=HOLD_SECONDS)
+    left = _witches(device)
+    for _step in range(STEPS_IN):
+        if len(left) < len(witches):
+            break
+        # Nothing went down: the spot is off the field on this map. Come in
+        # a little on the same side, and bring the hero again if there is no
+        # sign of it out there.
+        x += STEP_IN if x < 800 else -STEP_IN
+        log(f"   li' non si schiera: mi avvicino a ({x},{y})")
+        if hero is not None and bb.ability_bar(device.screenshot()) is None:
+            _place(device, hero, x, y, kill)
+            kill.sleep(HERO_THEN_WITCH)
+        _place(device, witches[0], x, y, kill)
+        kill.sleep(SETTLE)
+        device.hold(x, y, seconds=HOLD_SECONDS)
         kill.sleep(1.0)
-        left = [s for s in bb.read_bar(device.screenshot())
-                if not s.hero and s.state == bb.IN_HAND]
-    sent = max(0, len(witches) - len(left))
-    log(f"   schierate {placed_hero + 1 + sent} carte "
-        f"({'eroe, ' if placed_hero else ''}1 strega, poi {sent})")
-    return {"eroe": placed_hero, "streghe": 1 + sent, "angolo": name}
+        left = _witches(device)
+    sent = len(witches) - len(left)
+    if sent <= 0:
+        log("   nessuna strega e' scesa in campo")
+        return {"eroe": placed_hero, "streghe": 0, "angolo": name}
+    log(f"   schierate {placed_hero + sent} carte "
+        f"({'eroe, ' if placed_hero else ''}{sent} streghe)")
+    return {"eroe": placed_hero, "streghe": sent, "angolo": name}
+
+
+def _witches(device) -> list:
+    """The witches still in hand."""
+    return [s for s in bb.read_bar(device.screenshot())
+            if not s.hero and s.state == bb.IN_HAND]
 
 
 # How long one half of a battle can last. The clock shows two minutes; the
@@ -274,6 +309,8 @@ def one_round(device, kill, *, log=print, save=None) -> dict | None:
     frame = device.screenshot()
     where = bb.result_screen(frame)
     if where is not None:
+        if save:
+            save(frame, "bb-esito")
         log("   attacco finito, torno al villaggio")
         device.press(*where)
         kill.sleep(3.0)

@@ -41,6 +41,7 @@ BURST_DEFAULT = 8_000_000
 OTHER_DEVICE_DEFAULT = 8          # minutes
 LOG_LINES = 1500
 FARM_ROUNDS_DEFAULT = 10
+PAUSE_FILE = HERE / "stato" / "pausa"      # see pause_point in runner.py
 
 # There used to be a "Spendi davvero" box. A bot like this is meant to
 # spend, so it left the window (the user's call, 20/12) and pressing Avvia is
@@ -93,9 +94,10 @@ HOME_STRATEGIES = (
 BUILDER_STRATEGIES = (
     Strategy(
         "streghe", "Eroe e streghe notturne",
-        "Un angolo a caso, l'eroe davanti.",
-        "Sceglie a caso uno dei quattro angoli, ogni volta spostato di "
-        "qualche pixel.\n\n"
+        "Partono da lontano, l'eroe davanti.",
+        "Schiera nell'angolo sinistro o destro del campo, a caso, il più "
+        "lontano possibile dal villaggio: lungo la strada l'eroe carica "
+        "l'abilità e le streghe evocano più pipistrelli.\n\n"
         "Schiera l'eroe, mezzo secondo dopo una strega notturna, e dopo "
         "altri due secondi e mezzo tutte le altre. Se l'eroe è in "
         "miglioramento parte direttamente con le streghe.\n\n"
@@ -654,17 +656,25 @@ class Launcher:
         buttons = ctk.CTkFrame(controls, fg_color="transparent")
         buttons.pack(fill="x", pady=(14, 0))
         self.start_button = ctk.CTkButton(
-            buttons, text="Avvia il bot", command=self.start, height=62,
+            buttons, text="Avvia il bot", command=self.start, height=78,
             font=UI_SECTION, corner_radius=8, fg_color=GOLD,
             hover_color=GOLD_HOVER, text_color=ON_GOLD,
             text_color_disabled="#ffffff")
         self.start_button.pack(side="left", fill="x", expand=True)
+        side = ctk.CTkFrame(buttons, fg_color="transparent")
+        side.pack(side="left", padx=(10, 0))
+        self.pause_button = ctk.CTkButton(
+            side, text="Pausa", command=self.toggle_pause, height=36,
+            width=110, font=UI_BOLD, corner_radius=8, fg_color=FIELD,
+            hover_color=BLUE_DEEP, text_color=INK,
+            text_color_disabled="#666c77", state="disabled")
+        self.pause_button.pack(pady=(0, 6))
         self.stop_button = ctk.CTkButton(
-            buttons, text="Ferma", command=self.stop, height=62, width=110,
-            font=UI_SECTION, corner_radius=8, fg_color=FIELD,
+            side, text="Ferma", command=self.stop, height=36, width=110,
+            font=UI_BOLD, corner_radius=8, fg_color=FIELD,
             hover_color=RED, text_color=INK, text_color_disabled="#666c77",
             state="disabled")
-        self.stop_button.pack(side="left", padx=(10, 0))
+        self.stop_button.pack()
         self._show_timer()
 
     def _show_timer(self) -> None:
@@ -797,9 +807,13 @@ class Launcher:
             self.start_button.configure(
                 text="Avvia il bot", state="normal", fg_color=GOLD)
             self.stop_button.configure(state="disabled", fg_color=FIELD)
+            self.pause_button.configure(text="Pausa", state="disabled",
+                                        fg_color=FIELD)
             return
         text, colour = {
-            "pausa": ("IN PAUSA", BLUE_DEEP),
+            "pausa": ("PAUSA AUTOMATICA", BLUE_DEEP),
+            "in arrivo": ("FINISCE E VA IN PAUSA", GOLD_DEEP),
+            "sospeso": ("IN PAUSA", BLUE_DEEP),
         }.get(state, ("BOT IN CORSO" if SPEND_FOR_REAL
                       else "PROVA A VUOTO", GREEN_DEEP))
         # The dot blinks once a second: it shows the window is alive too.
@@ -809,6 +823,11 @@ class Launcher:
             text=f"{dot}  {text}\nda {elapsed(passed)}", state="disabled",
             fg_color=colour)
         self.stop_button.configure(state="normal", fg_color=RED_DEEP)
+        asked = state in ("in arrivo", "sospeso")
+        self.pause_button.configure(
+            text="Riprendi" if asked else "Pausa",
+            state="disabled" if state == "pausa" else "normal",
+            fg_color=GREEN_DEEP if asked else FIELD)
 
     def _tick(self) -> None:
         """Once a second: the running time and what is left on the timer."""
@@ -929,6 +948,7 @@ class Launcher:
             self._show_page("Impostazioni")
             return
         self._save()
+        PAUSE_FILE.unlink(missing_ok=True)
 
         command = self.command()
         self._write("\n$ runner " + " ".join(command[3:]) + "\n")
@@ -962,6 +982,23 @@ class Launcher:
         self.lines.put(f"\n[il runner e' uscito con codice {code}]\n")
         self.lines.put("\x00fine")
 
+    def toggle_pause(self) -> None:
+        """Ask the bot to pause, or let it go on.
+
+        It stops where stopping does no harm, so an attack under way is
+        played to the end first; the button says so meanwhile.
+        """
+        if self.process is None:
+            return
+        if PAUSE_FILE.exists():
+            PAUSE_FILE.unlink(missing_ok=True)
+            self._show_state("running")
+            return
+        PAUSE_FILE.parent.mkdir(parents=True, exist_ok=True)
+        PAUSE_FILE.touch()
+        self._write("[pausa chiesta: finisco quello che sto facendo]\n")
+        self._show_state("in arrivo")
+
     def stop(self) -> None:
         if self.process is None:
             return
@@ -978,6 +1015,7 @@ class Launcher:
         if self.started_at is not None:
             self._write(f"[il bot e' rimasto avviato per "
                         f"{elapsed(time.time() - self.started_at)}]\n")
+        PAUSE_FILE.unlink(missing_ok=True)
         self.process = None
         self.started_at = self.stop_at = None
         self._settings_enabled(True)
@@ -998,7 +1036,10 @@ class Launcher:
             if "pausa automatica: chiudo" in line:
                 self._show_state("pausa")
             elif "fine della pausa automatica" in line:
-                self._show_state("running")
+                self._show_state("in arrivo" if PAUSE_FILE.exists()
+                                 else "running")
+            elif "in pausa: premi Riprendi" in line and PAUSE_FILE.exists():
+                self._show_state("sospeso")
             self._write(line)
         self.root.after(150, self._drain)
 
@@ -1067,6 +1108,7 @@ class Launcher:
     def _on_close(self) -> None:
         if self.process is not None:
             self.stop()
+        PAUSE_FILE.unlink(missing_ok=True)
         self.root.after(300, self.root.destroy)
 
 

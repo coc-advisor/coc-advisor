@@ -279,6 +279,8 @@ def one_wall_round(device, adb, bank, kill, args, save) -> None:
             log(f"   timer scaduto: chiudo la raffica a {walls} muri")
             return
         kill.check("raffica di muri")
+        if pause_point(args, kill):
+            return              # the balances are old: the next round reads them
 
 
 def one_wall(device, bank, kill, args, save, pay, before):
@@ -316,6 +318,38 @@ def one_wall(device, bank, kill, args, save, pay, before):
 
 def time_is_up(stop_at: float | None) -> bool:
     return stop_at is not None and time.time() >= stop_at
+
+
+# The launcher's Pausa button: it leaves this file, and takes it away again on
+# Riprendi. The bot looks for it only where stopping does no harm -- between
+# two rounds, two walls, or the walls and the attack -- so a battle under way
+# is always played to the end.
+PAUSE_FILE = HERE / "stato" / "pausa"
+PAUSED = "in pausa: premi Riprendi per continuare"
+RESUMED = "fine della pausa, riprendo"
+
+
+# Left alone this long the game disconnects ("Anyone there?").
+IDLE_DISCONNECT = 4 * 60
+
+
+def pause_point(args, kill) -> float:
+    """Wait here while the user keeps the bot paused. Seconds waited, or 0."""
+    if not PAUSE_FILE.exists():
+        return 0.0
+    since = time.monotonic()
+    clock = getattr(args, "clock", None)
+    if clock is not None:
+        clock.tick()
+    log(PAUSED)
+    while PAUSE_FILE.exists():
+        kill.sleep(0.5)
+        if time_is_up(getattr(args, "stop_at", None)):
+            break                       # the timer goes on counting
+    if clock is not None:
+        clock.skip()                    # a pause is not play time
+    log(RESUMED)
+    return max(time.monotonic() - since, 0.1)
 
 
 def break_would_outlast(stop_at: float | None) -> bool:
@@ -737,15 +771,24 @@ def main() -> int:
     turn = 0
     errors = 0
     idle = 0
-    clock = diario.WorkClock()
+    clock = args.clock = diario.WorkClock()
     with KillSwitch() as kill:
         try:
             while args.giri == 0 or turn < args.giri:
+                paused = pause_point(args, kill)
+                if paused and time_is_up(args.stop_at):
+                    log("timer scaduto: mi fermo qui.")
+                    if args.chiudi_memu:
+                        memu.stop(adb, log=log)
+                    return 0
                 turn += 1
                 log(f"--- giro {turn} ---")
                 if args.attacca_costruttore:
                     # The watchdog knows the main village and would walk us
-                    # out of this one looking for it.
+                    # out of this one looking for it. So after a long pause
+                    # the disconnected game is restarted here.
+                    if paused >= IDLE_DISCONNECT:
+                        watchdog.restart_game(adb, device, bank, log=log)
                     if not reach_builder_base(device, kill):
                         log("non riesco a tornare alla Base del Costruttore: "
                             "mi fermo.")
@@ -757,7 +800,10 @@ def main() -> int:
                     before_work = work_done()
                     if args.muri:
                         one_wall_round(device, adb, bank, kill, args, save)
-                    if args.attacca:
+                    if args.attacca and pause_point(args, kill):
+                        # Whoever paused may have been playing meanwhile.
+                        rescue_home(device, adb, bank, kill)
+                    if args.attacca and not time_is_up(args.stop_at):
                         one_attack_round(device, adb, bank, kill, args, save)
                     if args.attacca_costruttore:
                         one_builder_round(device, adb, bank, kill, args, save)

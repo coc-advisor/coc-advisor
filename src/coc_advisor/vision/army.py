@@ -59,6 +59,13 @@ class Card:
         return self.name.split("_", 1)[0]       # troop, hero, spell, siege, event
 
     @property
+    def label(self) -> str:
+        """The name for the log. The clan's troops alone show its shield."""
+        return {"siege_none": "truppe del clan",
+                UNSEEN: "carta sconosciuta"}.get(
+                    self.name, self.name.split("_", 1)[1])
+
+    @property
     def tap(self) -> tuple[int, int]:
         return self.x + self.w // 2, self.y + self.h // 2
 
@@ -108,7 +115,39 @@ def read_bar(frame: np.ndarray) -> list[Card]:
         centre = card.x + card.w // 2
         if all(abs(centre - (o.x + o.w // 2)) >= SAME_CARD_PX for o in cards):
             cards.append(card)
-    return sorted(cards, key=lambda c: c.x)
+    cards.sort(key=lambda c: c.x)
+    return sorted(cards + unseen_cards(frame, cards), key=lambda c: c.x)
+
+
+# Cards sit 121 px apart, 135 across the space between two groups. A wider
+# hole between two known cards is a card nobody recognised.
+HOLE_MIN_PX = 200
+SLOT_PX = 128
+SLOT_TOP, SLOT_W, SLOT_H = 745, 109, 130
+UNSEEN = "siege_sconosciuta"
+
+
+def unseen_cards(frame: np.ndarray, cards: list[Card]) -> list[Card]:
+    """The filled slots between known cards that match no picture.
+
+    The siege card is the one that changes: by machine, by the badge to swap
+    it, by the clan troops inside. In 12 attacks out of some 300 it was missed
+    and stayed in hand. The bar has no empty slots between two cards, so
+    whatever stands there can be deployed, with the heroes, name or no name.
+    """
+    centres = sorted(c.x + c.w // 2 for c in cards)
+    out = []
+    for left, right in zip(centres, centres[1:]):
+        if right - left < HOLE_MIN_PX:
+            continue
+        missing = max(1, round((right - left) / SLOT_PX) - 1)
+        for i in range(1, missing + 1):
+            middle = left + (right - left) * i // (missing + 1)
+            card = Card(UNSEEN, middle - SLOT_W // 2, SLOT_TOP, SLOT_W,
+                        SLOT_H, 0.0)
+            if is_full(frame, card):
+                out.append(card)
+    return out
 
 
 def read_bar_again(frame: np.ndarray, previous: list[Card]) -> list[Card] | None:
