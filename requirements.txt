@@ -1,0 +1,5 @@
+# What the launcher and the runner need. Installed by avvia.bat.
+numpy>=1.26
+opencv-python>=4.9
+pywin32>=306; sys_platform == "win32"
+customtkinter>=5.2.2

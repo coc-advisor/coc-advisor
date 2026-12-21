@@ -1,0 +1,17 @@
+# Di questo PC, o rifatto da avvia.bat
+.venv/
+stato/
+export/
+impostazioni.json
+__pycache__/
+*.pyc
+.pytest_cache/
+*.egg-info/
+
+# Schermate del gioco: 4,5 GB, con nomi di giocatori veri
+captures/
+
+# Appunti di lavoro, e test che senza le schermate non girano
+HANDOFF.md
+IDEE-LAUNCHER.md
+tests/

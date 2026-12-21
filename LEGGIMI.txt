@@ -1,0 +1,81 @@
+coc-advisor - come provarlo su un altro PC
+==========================================
+
+PRIMA DI TUTTO, SU QUEL PC
+
+  1. MEmu installato e acceso, con Clash of Clans installato e l'account
+     collegato.
+  2. In MEmu: Impostazioni > Display
+       - risoluzione 1600 x 900
+       - DPI 300
+     (e' quello per cui e' tarato il riconoscimento dello schermo)
+  3. Clash of Clans aperto sul villaggio. Il launcher lo riavvia comunque.
+
+
+AVVIARLO
+
+  Estrai lo zip dove vuoi (per esempio sul Desktop) e fai doppio clic su
+  avvia.bat.
+
+  La prima volta prepara tutto da solo: cerca Python, crea la cartella .venv
+  e scarica le librerie. Serve internet, qualche minuto. Se Python non c'e'
+  te lo dice e ti spiega come installarlo; poi rifai doppio clic.
+
+  Dalla seconda volta in poi avvia.bat apre direttamente il launcher.
+
+  Nel launcher premi Avvia: riavvia Clash, dezooma e fa i controlli
+  (lettura dello schermo, tocchi, risorse). Se un controllo non passa, non
+  parte e nel registro dice quale.
+
+  ATTENZIONE: il bot spende davvero oro ed elisir nei muri. In Impostazioni
+  c'e' "Risorse da lasciare in cassa" (200 000 se non la tocchi): sotto
+  quella cifra non scende.
+
+  Il pulsante "?" accanto a ogni strategia dice che esercito ti serve.
+
+
+AGGIORNARE UNA VERSIONE GIA' INSTALLATA
+
+  1. Nel launcher premi Ferma e chiudi la finestra.
+  2. Estrai lo zip nuovo nello STESSO posto dove avevi estratto il vecchio
+     (cosi' la cartella coc-advisor finisce sopra quella che c'e' gia').
+     Quando Windows chiede cosa fare con i file che esistono gia',
+     scegli "Sostituisci i file nella destinazione".
+  3. Doppio clic su avvia.bat.
+
+  Restano come sono: la cartella .venv (niente reinstallazione),
+  impostazioni.json se l'avevi creato, e i contatori in stato\.
+
+  Se qualcosa non torna, ricomincia pulito: cancella la cartella
+  coc-advisor (prima copia a parte impostazioni.json, se c'e'), estrai lo
+  zip e fai doppio clic su avvia.bat, che reinstalla tutto da solo.
+
+
+SE QUALCOSA NON VA
+
+  - "adb.exe non trovato": MEmu e' installato in un posto insolito.
+    Crea accanto ad avvia.bat un file impostazioni.json con dentro, per
+    esempio:
+        {"adb": "D:\\Giochi\\Microvirt\\MEmu\\adb.exe"}
+    (doppie barre rovesciate, cosi' come scritto)
+
+  - "ADB non risponde" o 127.0.0.1:21503 non trovato: in MEmu l'ADB e'
+    sulla porta 21503 per la prima istanza, 21513 per la seconda, e cosi'
+    via. Se usi un'altra istanza:
+        {"serial": "127.0.0.1:21513"}
+
+  - Il launcher non si apre per niente: apri PowerShell in questa cartella
+    e scrivi
+        .venv\Scripts\python.exe scripts\launcher.py
+    cosi' vedi il messaggio di errore.
+
+  - Per ricominciare da zero l'installazione: cancella la cartella .venv e
+    rifai doppio clic su avvia.bat.
+
+
+DOVE GUARDARE
+
+  stato\log-<data>.txt      tutto quello che ha fatto, con l'ora
+  stato\diario.json         i contatori di "Oggi"
+  captures\sconosciute\     le schermate che il cane da guardia non ha
+                            riconosciuto: mandale, servono a insegnargliele
