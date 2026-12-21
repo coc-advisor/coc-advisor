@@ -1,4 +1,5 @@
 * text=auto
-*.bat text eol=crlf
+# Byte per byte: chi scarica un .bat da solo deve avere gli a capo di Windows
+*.bat -text
 *.png binary
 *.npz binary
