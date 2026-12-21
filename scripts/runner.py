@@ -218,6 +218,8 @@ def builder_checks(adb, device, bank, kill) -> bool:
     except AdbError as exc:
         return report("cattura dello schermo", False, str(exc))
 
+    if not report("Clash of Clans aperto", open_game(adb, device, bank)):
+        return False
     reached = reach_builder_base(device, kill)
     ok &= report("Base del Costruttore raggiunta", reached,
                  "" if reached else "ne' il villaggio principale ne' il "
@@ -402,6 +404,21 @@ def take_break(adb, device, bank, kill, *, with_emulator: bool = True) -> None:
             after=lambda: ensure_home_village(device, adb, kill)):
         log("   il villaggio non e' tornato: ci pensa il cane da guardia "
             "al prossimo giro")
+
+
+def open_game(adb, device, bank) -> bool:
+    """Bring Clash of Clans up if something else is on the screen.
+
+    The watchdog does this for the main village. A run in the Builder Base
+    does not go through it, and on 22/12 one started with MEmu off, booted
+    it, and then looked for the village on Android's home screen.
+    """
+    for _try in range(2):
+        if adb.is_in_front(COC_PACKAGE):
+            return True
+        log("   Clash of Clans non e' aperto: lo apro")
+        watchdog.restart_game(adb, device, bank, log=log)
+    return adb.is_in_front(COC_PACKAGE)
 
 
 def reach_builder_base(device, kill) -> bool:
@@ -789,6 +806,7 @@ def main() -> int:
                     # the disconnected game is restarted here.
                     if paused >= IDLE_DISCONNECT:
                         watchdog.restart_game(adb, device, bank, log=log)
+                    open_game(adb, device, bank)
                     if not reach_builder_base(device, kill):
                         log("non riesco a tornare alla Base del Costruttore: "
                             "mi fermo.")
