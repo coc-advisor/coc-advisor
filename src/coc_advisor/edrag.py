@@ -9,7 +9,9 @@ The plan, as that bot's attack/edragon.py runs it (read 16/12):
 4. whatever the game refused, again at once, a little further out;
 5. heroes and the siege machine at the point nearest the Town Hall;
 6. Rage spells on the way in: two at 160 px towards the Town Hall, three
-   at 300 px; anything else (Earthquake) on the Town Hall itself;
+   at 300 px; anything else (Earthquake) on the Town Hall itself. Ours,
+   not that bot's: Lightning goes on a building beside the Town Hall, which
+   is shielded against it, and Freeze waits for the dragons to get closer;
 7. hero abilities a few seconds later, then anything still in hand.
 
 The side lines are that bot's, measured at 1600x900 on a fully zoomed-out
@@ -24,7 +26,11 @@ update, and no resource is spent here.
 from __future__ import annotations
 
 import math
+import random
 import time
+
+import cv2
+import numpy as np
 
 from . import battlectl
 from .safety import NullSwitch
@@ -52,7 +58,14 @@ RAGE_SIDEWAYS = ((-70, 70), (-90, 50, 190))
 TAP_PAUSE = 0.12               # between dragons in the line
 AFTER_LINE = 0.6
 REFUSED_CHECK = 1.5
-ABILITY_DELAY = 7.0
+ABILITY_DELAY = 7.0            # from the last spell to the heroes' abilities
+FREEZE_DELAY = (4.0, 5.0)      # Freeze waits this much of it, at random (user, 22/12)
+
+# Lightning: how far from the Town Hall, and how far to each side of the
+# line towards the dragons, to look for a building.
+ZAP_RADII = (115, 135, 155)
+ZAP_ANGLES = sorted(range(-60, 61, 10), key=abs)   # straight first: it wins ties
+ZAP_BLUR = 16
 
 # The bar of the last attack, so the next one can check it in under a second
 # instead of reading it from scratch (army.read_bar_again). Forgotten when
@@ -135,6 +148,32 @@ def rage_points(entry, townhall) -> list[tuple[int, int]]:
     return points
 
 
+def zap_point(frame, townhall, entry) -> tuple[int, int]:
+    """Where Lightning goes: the busiest spot beside the Town Hall.
+
+    The Town Hall is shielded against Lightning. Which defence stands next
+    to it is not recognised, but a building is full of edges and grass is
+    not, so the spot with most edges around it is a building. Only the side
+    the dragons come from is searched. `frame` must be from before the
+    deployment: rubble has edges too.
+    """
+    fx, fy = _unit(entry[0] - townhall[0], entry[1] - townhall[1])
+    towards = math.atan2(fy, fx)
+    grey = cv2.GaussianBlur(cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY), (3, 3), 0)
+    edges = (cv2.Canny(grey, 60, 150) > 0).astype(np.float32)
+    busy = cv2.GaussianBlur(edges, (0, 0), ZAP_BLUR)
+    height, width = busy.shape
+    points = []
+    for radius in ZAP_RADII:
+        for degrees in ZAP_ANGLES:
+            angle = towards + math.radians(degrees)
+            x = int(townhall[0] + math.cos(angle) * radius)
+            y = int(townhall[1] + math.sin(angle) * radius)
+            if 0 <= x < width and 0 <= y < height:
+                points.append((x, y))
+    return max(points, key=lambda p: busy[p[1], p[0]])
+
+
 def plan(townhall) -> dict:
     """Where everything goes, for a Town Hall at `townhall`."""
     name = nearest_side(townhall)
@@ -193,6 +232,7 @@ def run(device, bank, *, kill=None, log=print, save=None) -> dict:
         log(f"   municipio a {townhall}")
     where = plan(townhall)
     side, centre = where["side"], where["centre"]
+    zap_at = zap_point(frame, townhall, centre)    # before anything is down
     done["lato"] = where["side_name"]
     log(f"   lato {where['side_name']}, centro della fila {centre}")
 
@@ -242,7 +282,8 @@ def run(device, bank, *, kill=None, log=print, save=None) -> dict:
     if heroes:
         log(f"   eroi e assedio in {where['hero']}")
 
-    # 5) spells: Rage along the way in, everything else on the Town Hall.
+    # 5) spells: Rage along the way in, Lightning beside the Town Hall,
+    # everything else on it. Freeze comes last, a few seconds later.
     rage = _first(cards, "spell_rage")
     if rage is not None:
         n = counts.get(rage.name) or len(where["rage"])
@@ -252,14 +293,21 @@ def run(device, bank, *, kill=None, log=print, save=None) -> dict:
         device.taps(points, pause=0.2)
         log(f"   furia: {len(points)} sul percorso")
         done["carte"] += 1
+
+    def cast(card):
+        n = counts.get(card.name) or 1
+        zap = card.name == "spell_zap"
+        device.press(*card.tap)
+        kill.sleep(0.15)
+        device.taps([zap_at if zap else townhall] * n, pause=0.3)
+        log(f"   {card.label}: {n} "
+            + (f"accanto al municipio, in {zap_at}" if zap else "sul municipio"))
+        done["carte"] += 1
+
+    freeze = _first(cards, "spell_freeze")
     for card in cards:
-        if card.kind == "spell" and card.name != "spell_rage":
-            n = counts.get(card.name) or 1
-            device.press(*card.tap)
-            kill.sleep(0.15)
-            device.taps([townhall] * n, pause=0.3)
-            log(f"   {card.label}: {n} sul municipio")
-            done["carte"] += 1
+        if card.kind == "spell" and card not in (rage, freeze):
+            cast(card)
     save(device.screenshot(), "pozioni")
 
     # No "refused" check on heroes or siege machines: their cards stay
@@ -272,8 +320,16 @@ def run(device, bank, *, kill=None, log=print, save=None) -> dict:
     # ten seconds in, which is exactly when this pass runs. Both are
     # deployed in step 4 and neither needs a second chance here.
 
+    # Freeze waits inside the pause before the abilities, so these are not late.
+    wait = ABILITY_DELAY
+    if freeze is not None:
+        delay = random.uniform(*FREEZE_DELAY)
+        kill.sleep(delay)
+        cast(freeze)
+        wait -= delay
+
     # 6) abilities.
-    kill.sleep(ABILITY_DELAY)
+    kill.sleep(wait)
     battlectl.clear_event_menu(device, log=log)
     for card in heroes:
         device.press(*card.tap)
@@ -281,7 +337,7 @@ def run(device, bank, *, kill=None, log=print, save=None) -> dict:
     if heroes:
         log("   abilita' degli eroi attivate")
 
-    # 7) anything still in hand: troops on the line, spells on the Town Hall.
+    # 7) anything still in hand: troops on the line, spells as above.
     kill.sleep(1.0)
     frame = device.screenshot()
     if battlectl.clear_event_menu(device, log=log, frame=frame):
@@ -294,7 +350,8 @@ def run(device, bank, *, kill=None, log=print, save=None) -> dict:
         device.press(*card.tap)
         kill.sleep(0.15)
         if card.kind == "spell":
-            device.taps([townhall] * n, pause=0.3)
+            at = zap_at if card.name == "spell_zap" else townhall
+            device.taps([at] * n, pause=0.3)
         else:
             device.taps(line_points(side, centre, n, out=RETRY_OUTWARDS), pause=TAP_PAUSE)
         log(f"   avanzava {card.label} x{n}: schierato")

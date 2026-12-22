@@ -38,7 +38,8 @@ from coc_advisor.device import memu
 from coc_advisor.device.adb import Adb, AdbError
 from coc_advisor.device.emulator import COC_PACKAGE, EmulatorDevice
 from coc_advisor.safety import Aborted, KillSwitch
-from coc_advisor.vision.battle import find_return_home, read_loot, troop_slots
+from coc_advisor.vision.battle import (find_return_home, find_speed_1x,
+                                        read_loot, troop_slots)
 from coc_advisor.vision.builders import find_build_button, read_builders
 from coc_advisor.vision.dialog import INACTIVITY, system_dialog
 from coc_advisor.vision.digits import DigitBank
@@ -642,6 +643,7 @@ def one_attack_round(device, adb, bank, kill, args, save) -> None:
 
     deadline = time.time() + 300
     shot = 0
+    look_again = 8.0
     while time.time() < deadline:
         frame = device.screenshot()
         if system_dialog(frame) is not None:
@@ -650,10 +652,15 @@ def one_attack_round(device, adb, bank, kill, args, save) -> None:
         if finished(frame):
             save(frame, "esito")
             break
+        speed = find_speed_1x(frame)
+        if speed is not None:
+            device.press(*speed)
+            log("   ultimo minuto: premo 1x, la battaglia va a 4x")
+            look_again = 3.0
         if args.foto:
             shot += 1
             save(frame, f"battaglia{shot:02}")
-        kill.sleep(8.0)
+        kill.sleep(look_again)
 
     if not rescue_home(device, adb, bank, kill):
         return

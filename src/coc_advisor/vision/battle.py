@@ -437,3 +437,33 @@ def find_event_menu(frame: np.ndarray, pick: int = REWARD_PICK
         return None
     centre_y = top + int((rows[0] + rows[-1]) // 2)
     return ((first_left + first_right) // 2, centre_y)
+
+
+# In the last minute a green "1x" button comes up at the right, always in the
+# same place. A tap turns it into "4x" and the battle runs out four times as
+# fast (seen on 22/12: 27 s left, over in six). A second tap would slow it
+# down again, so the figure on it is read, not just the green.
+SPEED_MARK = Path(__file__).resolve().parent / "marks" / "velocita-1x.png"
+SPEED_BUTTON = (1535, 513)
+SPEED_BOX = (1488, 466, 1584, 556)          # x0, y0, x1, y1
+SPEED_SCORE = 0.80          # only the figure: 0.99 on "1x", 0.60 on "4x"
+_speed_template: np.ndarray | None = None
+
+
+def speed_score(frame: np.ndarray) -> float:
+    """How much the button's place looks like "1x"."""
+    global _speed_template
+    if _speed_template is None:
+        _speed_template = cv2.imread(str(SPEED_MARK))
+    height, width = frame.shape[:2]
+    if _speed_template is None or (width, height) != (1600, 900):
+        return -1.0
+    x0, y0, x1, y1 = SPEED_BOX
+    match = cv2.matchTemplate(frame[y0:y1, x0:x1], _speed_template,
+                              cv2.TM_CCOEFF_NORMED)
+    return float(match.max())
+
+
+def find_speed_1x(frame: np.ndarray) -> tuple[int, int] | None:
+    """Where to tap to speed the battle up, or None: absent, or already 4x."""
+    return SPEED_BUTTON if speed_score(frame) >= SPEED_SCORE else None
