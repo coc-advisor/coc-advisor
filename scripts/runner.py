@@ -40,6 +40,7 @@ from coc_advisor.device.emulator import COC_PACKAGE, EmulatorDevice
 from coc_advisor.safety import Aborted, KillSwitch
 from coc_advisor.vision.battle import find_return_home, read_loot, troop_slots
 from coc_advisor.vision.builders import find_build_button, read_builders
+from coc_advisor.vision.dialog import INACTIVITY, system_dialog
 from coc_advisor.vision.digits import DigitBank
 from coc_advisor.vision.resources import read_counters
 
@@ -150,7 +151,7 @@ def checks(adb, device, bank, *, restart: bool) -> bool:
     if where == bb.BUILDER:
         log("   sono nella Base del Costruttore: torno al villaggio "
             "principale")
-        with KillSwitch() as kill:
+        with KillSwitch(hold_seconds=ESC_HOLD) as kill:
             reach_home_village(device, adb, kill)
         frame = device.screenshot()
         where = bb.which_village(frame)
@@ -183,7 +184,7 @@ def checks(adb, device, bank, *, restart: bool) -> bool:
     # The one test that presses something: open the panel and shut it. It
     # spends nothing and proves the taps are reaching the game, which is
     # the single failure that wasted most of a day early on.
-    with KillSwitch() as kill:
+    with KillSwitch(hold_seconds=ESC_HOLD) as kill:
         panel_x, opened = panelctl.open_panel(device, bank, kill=kill)
         # The panel being there is the proof, not how many rows can be
         # read: filtered to dark elixir it held two heroes, the row reader
@@ -327,6 +328,7 @@ def time_is_up(stop_at: float | None) -> bool:
 # two rounds, two walls, or the walls and the attack -- so a battle under way
 # is always played to the end.
 PAUSE_FILE = HERE / "stato" / "pausa"
+ESC_HOLD = 2.0      # seconds: a passing ESC in another window is not a stop
 PAUSED = "in pausa: premi Riprendi per continuare"
 RESUMED = "fine della pausa, riprendo"
 
@@ -642,6 +644,9 @@ def one_attack_round(device, adb, bank, kill, args, save) -> None:
     shot = 0
     while time.time() < deadline:
         frame = device.screenshot()
+        if system_dialog(frame) is not None:
+            log("   il gioco si e' disconnesso durante la battaglia")
+            break
         if finished(frame):
             save(frame, "esito")
             break
@@ -741,7 +746,7 @@ def main() -> int:
     if args.tieni_sveglio:
         granted = sveglia.keep_awake()
         log("sospensione del PC: " + (
-            "bloccata finche' il bot gira (lo schermo puo' spegnersi)"
+            "bloccata finche' il bot gira (lo schermo resta acceso)"
             if granted else "NON bloccata, Windows ha rifiutato la richiesta"))
     log(f"altro dispositivo nel villaggio: aspetto {args.attesa_dispositivo} "
         f"minuti, poi riapro il gioco")
@@ -774,7 +779,7 @@ def main() -> int:
         return 2
 
     if args.attacca_costruttore:
-        with KillSwitch() as kill:
+        with KillSwitch(hold_seconds=ESC_HOLD) as kill:
             passed = builder_checks(adb, device, bank, kill)
     else:
         passed = checks(adb, device, bank, restart=not args.no_riavvio)
@@ -791,7 +796,7 @@ def main() -> int:
     errors = 0
     idle = 0
     clock = args.clock = diario.WorkClock()
-    with KillSwitch() as kill:
+    with KillSwitch(hold_seconds=ESC_HOLD) as kill:
         try:
             while args.giri == 0 or turn < args.giri:
                 paused = pause_point(args, kill)
@@ -806,7 +811,8 @@ def main() -> int:
                     # The watchdog knows the main village and would walk us
                     # out of this one looking for it. So after a long pause
                     # the disconnected game is restarted here.
-                    if paused >= IDLE_DISCONNECT:
+                    if paused >= IDLE_DISCONNECT or \
+                            system_dialog(device.screenshot()) == INACTIVITY:
                         watchdog.restart_game(adb, device, bank, log=log)
                     open_game(adb, device, bank)
                     if not reach_builder_base(device, kill):
@@ -883,7 +889,7 @@ def main() -> int:
                 kill.sleep(pause)
                 clock.tick()
         except Aborted:
-            log("interrotto.")
+            log("fermato con ESC, tenuto premuto: mi fermo qui.")
             return 130
         except KeyboardInterrupt:
             log("fermato.")

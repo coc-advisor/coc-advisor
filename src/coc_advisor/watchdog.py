@@ -31,7 +31,7 @@ from .battlectl import CENTRE_TAP, on_attack_screen
 from .safety import NullSwitch
 from .vision.battle import find_event_menu, find_return_home
 from .vision.builders import find_build_button
-from .vision.dialog import OTHER_DEVICE, system_dialog
+from .vision.dialog import INACTIVITY, OTHER_DEVICE, system_dialog
 from .vision.digits import DigitBank
 
 LADDER_ROUNDS = 18
@@ -48,8 +48,11 @@ RELOAD_TAP = (403, 546)
 
 def identify(frame, bank: DigitBank) -> str:
     """A name for what is on screen, for the log and for the decision."""
-    if system_dialog(frame) == OTHER_DEVICE:
+    dialog = system_dialog(frame)
+    if dialog == OTHER_DEVICE:
         return "altro dispositivo"
+    if dialog == INACTIVITY:
+        return "disconnesso per inattivita'"
     if panelctl.look(frame, bank).name == "villaggio":
         return "villaggio"
     if find_event_menu(frame) is not None:
@@ -203,6 +206,14 @@ def rescue(device, adb, bank: DigitBank, *, log=print, kill=None,
                 device.press(*RELOAD_TAP)
                 kill.sleep(15.0)
             continue
+
+        if where == "disconnesso per inattivita'":
+            # The battle can still show behind the box, but it is over.
+            if not allow_restart:
+                log("   il riavvio non e' permesso")
+                return False
+            return restart_game(adb, device, bank, log=log, package=package,
+                                after=after)
 
         if where == "attacco in corso":
             # Wait it out. Nothing good comes of pressing buttons here.

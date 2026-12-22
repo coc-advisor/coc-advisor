@@ -26,7 +26,7 @@ dice che esercito ti serve. Poi premi **Avvia il bot**.
 lasciare in cassa (200 000 se non tocchi niente) e quanto bottino deve avere un
 avversario per essere attaccato.
 
-Per fermarlo premi **Ferma**, oppure premi ESC. Con **Spegnimento
+Per fermarlo premi **Ferma**, oppure tieni premuto ESC per 2 secondi. Con **Spegnimento
 automatico** si ferma da solo dopo le ore e i minuti che scegli.
 
 Se qualcosa non va, vedi `LEGGIMI.txt`.

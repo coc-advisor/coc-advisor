@@ -28,6 +28,7 @@ import random
 import time
 
 from .vision import builderbase as bb
+from .vision.dialog import system_dialog
 
 # The four corners of the deployable ring, in a 1600x900 frame, measured on
 # real attacks: a tap here lands outside the base's red line and the troop
@@ -193,6 +194,9 @@ def wait_out(device, kill, *, log=print, limit: float = None) -> str:
     while time.time() < deadline:
         kill.sleep(POLL)
         frame = device.screenshot()
+        if system_dialog(frame) is not None:
+            log("   il gioco si e' disconnesso durante la battaglia")
+            return "fine"
         if bb.result_screen(frame) is not None:
             if abilities:
                 log(f"   abilita' dell'eroe usata {abilities} volte")

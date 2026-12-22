@@ -42,7 +42,12 @@ class KillSwitch:
             ...
     """
 
-    def __init__(self, key: int = VK_ESCAPE, poll_seconds: float = 0.02) -> None:
+    def __init__(self, key: int = VK_ESCAPE, poll_seconds: float = 0.02,
+                 hold_seconds: float = 0.0) -> None:
+        # The key is seen whatever window has the focus. In a run that lasts
+        # hours next to other work, one ESC meant for a browser or a video
+        # stopped the bot -- twice on 22/12. Held down, it is on purpose.
+        self._hold = hold_seconds
         self._key = key
         self._poll = poll_seconds
         self._pressed = threading.Event()
@@ -79,10 +84,16 @@ class KillSwitch:
     # -- state -------------------------------------------------------------
 
     def _watch(self) -> None:
+        since = None
         while not self._stopping.is_set():
             if user32.GetAsyncKeyState(self._key) & 0x8000:
-                self._pressed.set()
-                return
+                now = time.monotonic()
+                since = now if since is None else since
+                if now - since >= self._hold:
+                    self._pressed.set()
+                    return
+            else:
+                since = None
             time.sleep(self._poll)
 
     @property

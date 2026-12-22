@@ -6,8 +6,13 @@ ADB, and Windows does not count them as activity. The game sat frozen for a
 quarter of an hour and Supercell's servers dropped it ("Anyone there?").
 
 SetThreadExecutionState with ES_SYSTEM_REQUIRED is the request a video
-player makes: no idle sleep while it holds. The screen may still turn off,
-and closing the lid still sleeps the machine. With ES_CONTINUOUS it lasts
+player makes: no idle sleep while it holds. On its own it was not enough: on
+22/12, on mains power, the screen timed out at 18:59 and the laptop went into
+modern standby with the request granted, freezing a battle for 48 minutes.
+It does not happen every time: the day before, 150 minutes with the screen
+off went by without a freeze.
+On these machines standby starts when the screen goes off, so the screen is
+kept on too (ES_DISPLAY_REQUIRED). Closing the lid still sleeps it. With ES_CONTINUOUS it lasts
 until the thread changes it or the process ends, so a bot that is stopped or
 killed gives the PC back its usual behaviour without doing anything.
 """
@@ -17,6 +22,7 @@ import sys
 
 ES_CONTINUOUS = 0x80000000
 ES_SYSTEM_REQUIRED = 0x00000001
+ES_DISPLAY_REQUIRED = 0x00000002
 
 
 def keep_awake() -> bool:
@@ -25,7 +31,7 @@ def keep_awake() -> bool:
         return False
     import ctypes
     previous = ctypes.windll.kernel32.SetThreadExecutionState(
-        ES_CONTINUOUS | ES_SYSTEM_REQUIRED)
+        ES_CONTINUOUS | ES_SYSTEM_REQUIRED | ES_DISPLAY_REQUIRED)
     return previous != 0
 
 

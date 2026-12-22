@@ -610,8 +610,8 @@ class Launcher:
         self._switch(page, "Pause automatiche", self.breaks_on,
                      "Ogni 1-3 ore chiude il gioco per 10-25 minuti.")
         self._switch(page, "Tieni sveglio il PC", self.stay_awake,
-                     "Niente sospensione mentre il bot gira. Lo schermo può "
-                     "spegnersi. Chiudere il portatile lo sospende comunque.")
+                     "Niente sospensione mentre il bot gira: lo schermo "
+                     "resta acceso. Chiudere il portatile lo sospende comunque.")
         self._switch(page, "Avvia e riavvia MEmu da solo", self.handle_memu,
                      "Lo accende se è spento e lo riavvia a ogni pausa: dopo "
                      "molte ore MEmu si impianta.")
