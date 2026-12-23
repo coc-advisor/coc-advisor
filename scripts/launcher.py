@@ -162,6 +162,8 @@ UI_BOLD = (FACE, 13, "bold")
 UI_SECTION = (FACE, 14, "bold")
 UI_TITLE = (FACE, 20, "bold")
 UI_NUMBER = (FACE, 21, "bold")
+UI_BIG = (FACE, 26, "bold")
+UI_HERO = (FACE, 36, "bold")
 UI_TILE = (FACE, 11)
 UI_TINY = (FACE, 11)
 UI_BRAND = ("Segoe UI Black", 23, "italic")
@@ -178,9 +180,12 @@ DASHBOARD_TILES = (
     (RATE, "Muri all'ora", "\ue823", GREEN),
     (ATTACCHI_CASA, "Attacchi principale", "\ue80f", GOLD),
     (diario.ATTACCHI_COSTRUTTORE, "Attacchi secondario", "\ue90f", BLUE),
-    (diario.RIAVVII, "Riavvii del gioco", "\ue72c", RED),
-    (diario.RECUPERI, "Recuperi", "\ue777", ELIXIR),
-    (diario.TEMPO, "Tempo di gioco", "\ue916", MUTED),
+    (diario.TEMPO, "Tempo di gioco", "\ue916", GOLD),
+)
+# Worth having at hand when something looks off, not worth a tile.
+FOOTNOTE = (
+    (diario.RIAVVII, "riavvii del gioco"),
+    (diario.RECUPERI, "recuperi"),
 )
 HOME_TILES = (
     (RATE, "Muri all'ora", "\ue823", GREEN),
@@ -625,32 +630,51 @@ class Launcher:
         grid.pack(fill="x", padx=(0, 8), pady=(0, 14))
         for column in range(columns):
             grid.grid_columnconfigure(column, weight=1, uniform="tile")
-        for index, (key, title, icon, colour) in enumerate(tiles):
+        for index, tile in enumerate(tiles):
             row, column = divmod(index, columns)
-            tile = ctk.CTkFrame(grid, fg_color=FIELD, corner_radius=12,
-                                border_width=1, border_color=LINE)
-            tile.grid(row=row, column=column, sticky="nsew",
-                      padx=(0 if column == 0 else 5,
-                            0 if column == columns - 1 else 5),
-                      pady=(0 if row == 0 else 10, 0))
-            top = ctk.CTkFrame(tile, fg_color="transparent")
-            top.pack(anchor="w", padx=14, pady=(12, 0))
-            label(top, icon, font=ICONS_SMALL, colour=colour).pack(
-                side="left", padx=(0, 7))
-            label(top, title.upper(), font=UI_TILE, colour=MUTED).pack(
-                side="left")
-            number = label(tile, "—", font=UI_NUMBER, height=32)
-            number.pack(anchor="w", padx=14, pady=(2, 0))
-            note = label(tile, font=UI_TINY, colour=MUTED, height=16)
-            note.pack(anchor="w", padx=14, pady=(0, 8))
-            if key == SOON:
-                number.configure(text="Coming soon", font=UI_SECTION,
-                                 text_color=GOLD)
-                note.configure(text="famigli, truppe e pozioni")
-            elif key == RATE:
-                self.rates.append((number, note))
-            else:
-                self.tiles.append((key, number))
+            self._tile(grid, *tile).grid(
+                row=row, column=column, sticky="nsew",
+                padx=(0 if column == 0 else 5,
+                      0 if column == columns - 1 else 5),
+                pady=(0 if row == 0 else 10, 0))
+
+    def _top_row(self, parent) -> None:
+        """The dashboard's numbers: one row, the play time larger."""
+        grid = ctk.CTkFrame(parent, fg_color="transparent")
+        grid.pack(fill="x", padx=(0, 8))
+        last = len(DASHBOARD_TILES) - 1
+        for column, tile in enumerate(DASHBOARD_TILES):
+            grid.grid_columnconfigure(column, uniform="tile",
+                                      weight=5 if column < last else 6)
+            self._tile(grid, *tile, number=UI_BIG if column < last
+                       else UI_HERO, title=UI_SMALL, pad=16).grid(
+                row=0, column=column, sticky="nsew",
+                padx=(0 if column == 0 else 5, 0 if column == last else 5))
+        self.footnote = label(parent, font=UI_SMALL, colour=DIM)
+        self.footnote.pack(anchor="w", padx=4, pady=(6, 10))
+
+    def _tile(self, grid, key: str, text: str, icon: str, colour: str, *,
+              number=UI_NUMBER, title=UI_TILE, pad: int = 12):
+        tile = ctk.CTkFrame(grid, fg_color=FIELD, corner_radius=12,
+                            border_width=1, border_color=LINE)
+        top = ctk.CTkFrame(tile, fg_color="transparent")
+        top.pack(anchor="w", padx=pad + 2, pady=(pad, 0))
+        label(top, icon, font=ICONS_SMALL, colour=colour).pack(
+            side="left", padx=(0, 7))
+        label(top, text.upper(), font=title, colour=MUTED).pack(side="left")
+        value = label(tile, "—", font=number, height=number[1] + 11)
+        value.pack(anchor="w", padx=pad + 2, pady=(2, 0))
+        note = label(tile, font=UI_TINY, colour=MUTED, height=16)
+        note.pack(anchor="w", padx=pad + 2, pady=(0, pad - 4))
+        if key == SOON:
+            value.configure(text="Coming soon", font=UI_SECTION,
+                            text_color=GOLD)
+            note.configure(text="famigli, truppe e pozioni")
+        elif key == RATE:
+            self.rates.append((value, note))
+        else:
+            self.tiles.append((key, value))
+        return tile
 
     def _switch(self, parent, text: str, var, note: str = "",
                 command=None) -> ctk.CTkSwitch:
@@ -689,7 +713,7 @@ class Launcher:
         top = self._heading(page, DASHBOARD)
         self.history_link = link(top, "", self._toggle_history)
         self.history_link.pack(side="right", anchor="s")
-        self._tiles(page, DASHBOARD_TILES, 3)
+        self._top_row(page)
         self.history = HistoryTable(page)
         self.history_open = False
         self._build_log(page)
@@ -1367,6 +1391,8 @@ class Launcher:
         today = diario.today()
         for key, number in self.tiles:
             number.configure(text=shown(today, key))
+        self.footnote.configure(text="   ·   ".join(
+            f"{shown(today, key)} {text}" for key, text in FOOTNOTE))
         for when, counts in ((TODAY, today), (EVER, ever())):
             for key, *_ in AVERAGES:
                 self.averages[when, key].configure(
