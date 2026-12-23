@@ -73,6 +73,18 @@ def village_state(device, bank):
 
 FILTER_TRIES = 4
 
+# The sorting the bot itself left the filter on: True cheapest first, False
+# dearest first, None not known. The game keeps the filter between one round
+# and the next, so while nobody else touches it there is no need to open it
+# again (the user's idea, 23/12: fourteen seconds a round). Forgotten whenever
+# someone may have been at the game: a restart of it or of the bot, a pause.
+_left_on: bool | None = None
+
+
+def forget_filter() -> None:
+    global _left_on
+    _left_on = None
+
 
 def set_filter(device, kill, resource: str, cheapest: bool = True,
                *, log=print) -> bool:
@@ -82,6 +94,8 @@ def set_filter(device, kill, resource: str, cheapest: bool = True,
     is read before it is pressed, because pressing one that is on turns it
     off, and read again afterwards: a tap can be lost.
     """
+    global _left_on
+    _left_on = None                     # until it has been read back
     frame = device.screenshot()
     for _try in range(2):
         if panelctl.filter_is_open(frame):
@@ -119,6 +133,8 @@ def set_filter(device, kill, resource: str, cheapest: bool = True,
         log(f"   il filtro e' rimasto su {got}, volevo {wanted}"
             + (" (e un tipo e' ancora acceso)" if types else ""))
         return False
+    if resource == FIND_WITH:
+        _left_on = cheapest
     log(f"   filtro: {resource}, "
         f"{'dal piu\' economico' if cheapest else 'dal piu\' caro'}")
     return True
@@ -149,6 +165,15 @@ def can_pay(frame, panel_x, row, pay: str, listed_in: str,
     if pay == listed_in:
         return panelctl.row_affordable(frame, panel_x, row) is True
     return True
+
+
+def out_of_reach(walls) -> bool:
+    """Whether walls that cannot be paid, listed cheapest first, settle it.
+
+    They do: any other wall costs more, so the dearest-first list has nothing
+    to add. Not when a price was not read -- that one could be anything.
+    """
+    return bool(walls) and all(r.cost is not None for r in walls)
 
 
 def _money(value: int) -> str:
@@ -224,24 +249,47 @@ def one_wall(device, bank, kill, pay: str, yes: bool, save,
     # -- the walls, at 200 000 and up, sit far below the fold. Elixir has
     # few cheap entries so its walls show either way. Rather than scroll,
     # ask the game to sort the other way round and look again.
-    frame = None
-    panel_x, affordable, every_wall = None, [], []
-    for cheapest in (True, False):
+    affordable, every_wall = [], []
+
+    def look(shot):
+        """The walls in this photo, and those of them that can be paid."""
+        left, walls = panelctl.wall_rows(shot, bank)
+        return left, walls, [r for r in walls
+                             if can_pay(shot, left, r, pay, find_with,
+                                        balances, floor)]
+
+    orders = (True, False)
+    if _left_on is not None and find_with == FIND_WITH:
+        # The filter should still be as we left it. The photo is the proof:
+        # walls in it, or the filter is set again from the start.
+        for again in (False, True):
+            if again:                   # the list may still be sliding in
+                frame = device.screenshot()
+            panel_x, walls, affordable = look(frame)
+            if affordable:
+                break
+        if walls:
+            log(f"   muri gia' in vista, non tocco il filtro: "
+                f"{[r.cost for r in walls]}   "
+                f"pagabili: {[r.cost for r in affordable]}")
+        if affordable or (_left_on and out_of_reach(walls)):
+            every_wall, orders = walls, ()
+        else:
+            log("   rimetto il filtro")
+
+    for cheapest in orders:
         if not set_filter(device, kill, find_with, cheapest, log=log):
             close_panel(device, bank, kill, log=log)
             return NO_PANEL
         frame = device.screenshot()
-        panel_x, walls = panelctl.wall_rows(frame, bank)
+        panel_x, walls, affordable = look(frame)
         if panel_x is None:
             close_panel(device, bank, kill, log=log)
             return NO_PANEL
         every_wall += walls
-        affordable = [r for r in walls
-                      if can_pay(frame, panel_x, r, pay, find_with, balances,
-                              floor)]
         log(f"   righe muro: {[r.cost for r in walls]}"
             f"   pagabili: {[r.cost for r in affordable]}")
-        if affordable:
+        if affordable or (cheapest and out_of_reach(walls)):
             break
         log("   nessun muro con questo ordinamento, provo l'altro")
     if not affordable:

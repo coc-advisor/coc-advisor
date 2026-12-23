@@ -42,6 +42,8 @@ class EmulatorDevice:
         self._adb = adb or Adb()
         self._package = package
         self._size: tuple[int, int] | None = None
+        # Called with every frame before it is handed out; may raise.
+        self.on_frame = None
 
     # -- identity ---------------------------------------------------------
 
@@ -137,7 +139,10 @@ class EmulatorDevice:
     # -- reading ----------------------------------------------------------
 
     def screenshot(self) -> np.ndarray:
-        return self._adb.screenshot()
+        frame = self._adb.screenshot()
+        if self.on_frame is not None:
+            self.on_frame(frame)
+        return frame
 
     def game_is_running(self) -> bool:
         return self._adb.is_running(self._package)

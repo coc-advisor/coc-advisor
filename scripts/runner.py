@@ -24,6 +24,7 @@ import random
 import sys
 import time
 import traceback
+from contextlib import contextmanager
 from pathlib import Path
 
 import cv2
@@ -41,7 +42,7 @@ from coc_advisor.safety import Aborted, KillSwitch
 from coc_advisor.vision.battle import (find_return_home, find_speed_1x,
                                         read_loot, troop_slots)
 from coc_advisor.vision.builders import find_build_button, read_builders
-from coc_advisor.vision.dialog import INACTIVITY, system_dialog
+from coc_advisor.vision.dialog import system_dialog
 from coc_advisor.vision.digits import DigitBank
 from coc_advisor.vision.resources import read_counters
 
@@ -347,6 +348,7 @@ def pause_point(args, kill) -> float:
     if clock is not None:
         clock.tick()
     log(PAUSED)
+    wallctl.forget_filter()             # whoever paused may play meanwhile
     while PAUSE_FILE.exists():
         kill.sleep(0.5)
         if time_is_up(getattr(args, "stop_at", None)):
@@ -543,10 +545,40 @@ def ensure_home_village(device, adb, kill) -> bool:
     return False
 
 
+class Disconnected(Exception):
+    """One of the game's grey boxes came up: nothing else can be done."""
+
+
+def stop_at_dialog(frame) -> None:
+    what = system_dialog(frame)
+    if what is not None:
+        raise Disconnected(what)
+
+
+@contextmanager
+def frames_checked(device, by):
+    """Every screenshot goes through `by` in here; None checks nothing.
+
+    On 22/12 the user came in from the phone while the bot was looking for
+    walls, and it went on tapping until the end of the phase: the box was
+    only looked for between one phase and the next. Now any photo that shows
+    it ends the round. The watchdog and the wait for a battle's end know the
+    box themselves, so they run with the check off.
+    """
+    before = getattr(device, "on_frame", None)
+    device.on_frame = by
+    try:
+        yield
+    finally:
+        device.on_frame = before
+
+
 def rescue_home(device, adb, bank, kill) -> bool:
     """The watchdog, told which village we mean to come back to."""
-    return watchdog.rescue(device, adb, bank, log=log, kill=kill,
-                           after=lambda: ensure_home_village(device, adb, kill))
+    with frames_checked(device, None):
+        return watchdog.rescue(
+            device, adb, bank, log=log, kill=kill,
+            after=lambda: ensure_home_village(device, adb, kill))
 
 
 def one_builder_round(device, adb, bank, kill, args, save) -> None:
@@ -634,6 +666,24 @@ def one_attack_round(device, adb, bank, kill, args, save) -> None:
         log(f"   attacco, angolo {corner}")
         emptied = battlectl.deploy_everything(device, corner, kill=kill, log=log)
         log(f"   schierati {emptied} slot")
+    with frames_checked(device, None):
+        wait_for_the_end(device, kill, args, save)
+
+    if not rescue_home(device, adb, bank, kill):
+        return
+    _f, after, _bb = wallctl.village_state(device, bank)
+    diario.add(diario.ATTACCHI)
+    if after and before:
+        for name, counter in (("gold", diario.ORO), ("elixir", diario.ELISIR)):
+            was, now = before.get(name), after.get(name)
+            if was is not None and now is not None:
+                log(f"   {name}: {money(was)} -> {money(now)} ({now - was:+})")
+                if now > was:
+                    diario.add(counter, now - was)
+
+
+def wait_for_the_end(device, kill, args, save) -> None:
+    """Watch the battle until its result, its 4x button or a grey box."""
     save(device.screenshot(), "schierato")
 
     def finished(frame):
@@ -661,18 +711,6 @@ def one_attack_round(device, adb, bank, kill, args, save) -> None:
             shot += 1
             save(frame, f"battaglia{shot:02}")
         kill.sleep(look_again)
-
-    if not rescue_home(device, adb, bank, kill):
-        return
-    _f, after, _bb = wallctl.village_state(device, bank)
-    diario.add(diario.ATTACCHI)
-    if after and before:
-        for name, counter in (("gold", diario.ORO), ("elixir", diario.ELISIR)):
-            was, now = before.get(name), after.get(name)
-            if was is not None and now is not None:
-                log(f"   {name}: {money(was)} -> {money(now)} ({now - was:+})")
-                if now > was:
-                    diario.add(counter, now - was)
 
 
 def main() -> int:
@@ -818,8 +856,10 @@ def main() -> int:
                     # The watchdog knows the main village and would walk us
                     # out of this one looking for it. So after a long pause
                     # the disconnected game is restarted here.
-                    if paused >= IDLE_DISCONNECT or \
-                            system_dialog(device.screenshot()) == INACTIVITY:
+                    if system_dialog(device.screenshot()) is not None:
+                        # Knows how long to leave another device alone.
+                        watchdog.rescue(device, adb, bank, log=log, kill=kill)
+                    elif paused >= IDLE_DISCONNECT:
                         watchdog.restart_game(adb, device, bank, log=log)
                     open_game(adb, device, bank)
                     if not reach_builder_base(device, kill):
@@ -830,27 +870,33 @@ def main() -> int:
                     log("non riesco a tornare al villaggio: mi fermo.")
                     return 12
                 try:
-                    before_work = work_done()
-                    if args.muri:
-                        one_wall_round(device, adb, bank, kill, args, save)
-                    if args.attacca and pause_point(args, kill):
-                        # Whoever paused may have been playing meanwhile.
-                        rescue_home(device, adb, bank, kill)
-                    if args.attacca and not time_is_up(args.stop_at):
-                        one_attack_round(device, adb, bank, kill, args, save)
-                    if args.attacca_costruttore:
-                        one_builder_round(device, adb, bank, kill, args, save)
-                        if turn % bbattack.CART_EVERY == 0:
-                            bbattack.collect_cart(
-                                device, kill, log=log,
-                                save=save if args.foto else None)
-                    errors = 0
-                    idle = 0 if work_done() != before_work else idle + 1
-                    if idle >= IDLE_BEFORE_CHECK and not args.attacca_costruttore:
-                        say_where_we_are(device, adb, kill, rounds=idle)
-                        idle = 0
+                    with frames_checked(device, stop_at_dialog):
+                        before_work = work_done()
+                        if args.muri:
+                            one_wall_round(device, adb, bank, kill, args, save)
+                        if args.attacca and pause_point(args, kill):
+                            # Whoever paused may have been playing meanwhile.
+                            rescue_home(device, adb, bank, kill)
+                        if args.attacca and not time_is_up(args.stop_at):
+                            one_attack_round(device, adb, bank, kill, args, save)
+                        if args.attacca_costruttore:
+                            one_builder_round(device, adb, bank, kill, args, save)
+                            if turn % bbattack.CART_EVERY == 0:
+                                bbattack.collect_cart(
+                                    device, kill, log=log,
+                                    save=save if args.foto else None)
+                        errors = 0
+                        idle = 0 if work_done() != before_work else idle + 1
+                        if idle >= IDLE_BEFORE_CHECK and not args.attacca_costruttore:
+                            say_where_we_are(device, adb, kill, rounds=idle)
+                            idle = 0
                 except (Aborted, KeyboardInterrupt):
                     raise
+                except Disconnected as what:
+                    # The next round starts by sorting it out.
+                    log(f"   gioco interrotto ({what}): lascio stare il resto "
+                        f"del giro")
+                    continue
                 except Exception as exc:                 # noqa: BLE001
                     # One bad round is not worth the night's run: write it
                     # down, let the watchdog find the village, go on. Three

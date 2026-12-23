@@ -56,6 +56,7 @@ def find_orbs(
     min_area: int = 60,
     max_aspect_skew: float = 0.45,
     max_side: int = 56,
+    min_value: int = 0,
 ) -> list[OrbHit]:
     """Find round, saturated resource orbs anywhere in an image.
 
@@ -64,7 +65,7 @@ def find_orbs(
     """
     hsv = cv2.cvtColor(bgr, cv2.COLOR_BGR2HSV)
     h, s, v = hsv[:, :, 0], hsv[:, :, 1], hsv[:, :, 2]
-    magenta = (h > 130) & (h < 170) & (s > 60)
+    magenta = (h > 130) & (h < 170) & (s > 60) & (v >= min_value)
     yellow = (h > 14) & (h < 50) & (s > 80) & (v > 140)
     mask = ((magenta | yellow).astype(np.uint8)) * 255
     mask = cv2.morphologyEx(mask, cv2.MORPH_OPEN, np.ones((3, 3), np.uint8))

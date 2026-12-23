@@ -26,7 +26,7 @@ from __future__ import annotations
 import time
 from pathlib import Path
 
-from . import panelctl
+from . import panelctl, wallctl
 from .battlectl import CENTRE_TAP, on_attack_screen
 from .safety import NullSwitch
 from .vision.battle import find_event_menu, find_return_home
@@ -93,6 +93,7 @@ def restart_game(adb, device, bank: DigitBank, *, log=print,
     watchdog does not know which village the caller wants, so it asks.
     """
     log("   riavvio Clash of Clans")
+    wallctl.forget_filter()
     adb.force_stop(package)
     time.sleep(3.0)
     adb.launch(package)

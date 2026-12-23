@@ -25,6 +25,7 @@ from .resources import UNKNOWN, find_orbs
 # The loot panel, as fractions of the frame: it sits under the enemy's name.
 LOOT_BOX = (0.0, 0.085, 0.19, 0.30)        # left, top, right, bottom
 LOOT_ORB_MIN_AREA = 200
+LOOT_BRIGHT = 150              # for the second look, on purple scenery
 LOOT_TEXT_WIDTH = 0.12
 LOOT_HALF_HEIGHT = 0.021
 # The three orbs hang off the same left margin -- measured at x = 40, 40 and
@@ -138,6 +139,29 @@ def _loot_column(hits, tolerance: int):
     return best
 
 
+def _loot_hits(box: np.ndarray, width: int):
+    """The column of loot orbs in the panel, whatever the scenery behind it.
+
+    On 22/12 a village stood on purple rock: two thirds of the panel passed
+    for elixir, the orbs melted into it and the attack screen was "not
+    there". The rock is dark (50 to 105) and the gold and elixir orbs are
+    not (254), so when fewer than two kinds turn up it is worth a second
+    look at the bright parts only. Never the first look: the dark elixir
+    orb is dark too, and would be lost on every ordinary village.
+    """
+    tolerance = max(6, int(width * LOOT_LEFT_TOLERANCE))
+    column: list = []
+    for min_value in (0, LOOT_BRIGHT):
+        hits = [o for o in find_orbs(box, min_area=LOOT_ORB_MIN_AREA,
+                                     min_value=min_value)
+                if o.resource != UNKNOWN]
+        found = _loot_column(hits, tolerance)
+        if len({o.resource for o in found}) >= 2:
+            return found
+        column = column or found
+    return column
+
+
 def loot_orbs(frame: np.ndarray) -> int:
     """How many loot orbs are on the left, whatever their digits say.
 
@@ -153,12 +177,7 @@ def loot_orbs(frame: np.ndarray) -> int:
     box = frame[top:bottom, left:right]
     if box.size == 0:
         return 0
-    hits = [o for o in find_orbs(box, min_area=LOOT_ORB_MIN_AREA)
-            if o.resource != UNKNOWN]
-    if not hits:
-        return 0
-    tolerance = max(6, int(width * LOOT_LEFT_TOLERANCE))
-    return len({o.resource for o in _loot_column(hits, tolerance)})
+    return len({o.resource for o in _loot_hits(box, width)})
 
 
 def _vote(strip: np.ndarray, bank: DigitBank, rules,
@@ -187,12 +206,9 @@ def read_loot(frame: np.ndarray, bank: DigitBank) -> Loot:
     if box.size == 0:
         return Loot(None, None, None)
 
-    hits = [o for o in find_orbs(box, min_area=LOOT_ORB_MIN_AREA)
-            if o.resource != UNKNOWN]
-    if not hits:
+    column = _loot_hits(box, width)
+    if not column:
         return Loot(None, None, None)
-    tolerance = max(6, int(width * LOOT_LEFT_TOLERANCE))
-    column = _loot_column(hits, tolerance)
 
     best: dict[str, object] = {}
     for orb in sorted(column, key=lambda o: o.y):
