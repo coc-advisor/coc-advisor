@@ -52,6 +52,13 @@ PAUSE_FILE = HERE / "stato" / "pausa"      # see pause_point in runner.py
 SPEND_FOR_REAL = True
 
 HOME, BUILDER = "Villaggio principale", "Villaggio secondario"
+VILLAGE_SHORT = {HOME: "Principale", BUILDER: "Secondario"}
+DASHBOARD, SETTINGS = "Dashboard", "Impostazioni"
+PAGES = ((DASHBOARD, "\uf246"), (HOME, "\ue80f"), (BUILDER, "\ue90f"),
+         (SETTINGS, "\ue713"))             # name and icon, top to bottom
+STRATEGY_TITLE = "Strategia di attacco"
+START, PAUSE, STOP = "▶  Avvia il bot", "❙❙  Pausa", "■  Ferma"
+RESUME = "▶  Riprendi"
 
 
 @dataclass(frozen=True)
@@ -126,15 +133,18 @@ BUILDER_STRATEGIES = (
 
 # -- look -----------------------------------------------------------------
 
-BG = "#16181c"
+# Dark grey and gold, the user's favourite; the layout is newer (23/12).
+BG = "#131519"
+SIDE = "#1a1d22"
 PANEL = "#1e2126"
 FIELD = "#292d34"
-LINE = "#343942"
+LINE = "#3a404a"
 INK = "#eceae4"
-MUTED = "#9a9ea6"
+MUTED = "#a2a6ae"
+DIM = "#6b717c"
 GOLD = "#e3b04b"
 GOLD_HOVER = "#f0c264"
-ON_GOLD = "#201a0c"
+ON_GOLD = "#201a0c"             # what is written on gold
 GOLD_DEEP = "#7a5c1c"            # these four go behind light text
 GREEN_DEEP = "#1f8a4c"
 BLUE_DEEP = "#2f5f9e"
@@ -142,6 +152,7 @@ RED_DEEP = "#a83a34"
 GREEN = "#5fc489"
 RED = "#e5736b"
 BLUE = "#84aee6"
+ELIXIR = "#c264d6"
 LOG_BG = "#101215"
 
 FACE = "Segoe UI"
@@ -150,31 +161,44 @@ UI_SMALL = (FACE, 12)
 UI_BOLD = (FACE, 13, "bold")
 UI_SECTION = (FACE, 14, "bold")
 UI_TITLE = (FACE, 20, "bold")
-UI_HERO = (FACE, 34, "bold")
-UI_NUMBER = (FACE, 19, "bold")
+UI_NUMBER = (FACE, 21, "bold")
+UI_TILE = (FACE, 11)
+UI_TINY = (FACE, 11)
+UI_BRAND = ("Segoe UI Black", 23, "italic")
+UI_PAGE = ("Segoe UI Black", 27, "italic")
+# Windows' own icon font: on every Windows 10 and 11.
+ICONS = ("Segoe MDL2 Assets", 16)
+ICONS_SMALL = ("Segoe MDL2 Assets", 14)
 MONO = ("Consolas", 12)
 
 ATTACCHI_CASA = "attacchi_casa"      # worked out, not on file: see counted()
 
-TILES = (
-    (diario.MURI, "Muri migliorati"),
-    (ATTACCHI_CASA, "Attacchi principale"),
-    (diario.ATTACCHI_COSTRUTTORE, "Attacchi secondario"),
-    (diario.SPESO, "Speso nei muri"),
-    (diario.ORO, "Oro guadagnato"),
-    (diario.ELISIR, "Elisir guadagnato"),
+RATE, SOON = "muri_ora", "presto"    # tiles that are not a plain count
+DASHBOARD_TILES = (
+    (RATE, "Muri all'ora", "\ue823", GREEN),
+    (ATTACCHI_CASA, "Attacchi principale", "\ue80f", GOLD),
+    (diario.ATTACCHI_COSTRUTTORE, "Attacchi secondario", "\ue90f", BLUE),
+    (diario.RIAVVII, "Riavvii del gioco", "\ue72c", RED),
+    (diario.RECUPERI, "Recuperi", "\ue777", ELIXIR),
+    (diario.TEMPO, "Tempo di gioco", "\ue916", MUTED),
 )
-# What an attack brings in on average (user, 23/12), under the tiles.
+HOME_TILES = (
+    (RATE, "Muri all'ora", "\ue823", GREEN),
+    (diario.MURI, "Muri migliorati", "\ue80a", GREEN),
+    (ATTACCHI_CASA, "Attacchi", "\ue7c1", RED),
+    (diario.SCARTATI, "Villaggi saltati", "\ue893", MUTED),
+    (diario.SPESO, "Speso nei muri", "\ue80a", GOLD),
+    (diario.ORO, "Oro guadagnato", "\uea3b", GOLD),
+    (diario.ELISIR, "Elisir guadagnato", "\ueb42", ELIXIR),
+    (SOON, "Elisir nero", "\ueb42", MUTED),
+)
+# What an attack brings in on average (user, 23/12).
 AVERAGES = (
-    (diario.ORO, "Oro ad attacco"),
-    (diario.ELISIR, "Elisir ad attacco"),
+    (diario.ORO, "Oro ad attacco", GOLD),
+    (diario.ELISIR, "Elisir ad attacco", ELIXIR),
 )
-# Worth having at hand when something looks off, not worth a tile.
-FOOTNOTE = (
-    (diario.SCARTATI, "villaggi saltati"),
-    (diario.RECUPERI, "recuperi"),
-    (diario.RIAVVII, "riavvii del gioco"),
-)
+TODAY, EVER = "Oggi", "Da sempre"
+CHART_HINT = "Passa sul grafico per leggere i valori di un'ora."
 
 
 def counted(counts: dict, key: str) -> int:
@@ -184,8 +208,24 @@ def counted(counts: dict, key: str) -> int:
     return int(counts.get(key, 0))
 
 
+def shown(counts: dict, key: str) -> str:
+    """The same number, as the window writes it."""
+    if key == diario.TEMPO:
+        return diario.duration(counts.get(key))
+    return spaced(counted(counts, key))
+
+
+def ever() -> dict:
+    """Every day on file added up."""
+    total: dict = {}
+    for _day, counts in diario.days():
+        for key, value in counts.items():
+            total[key] = total.get(key, 0) + value
+    return total
+
+
 def per_attack(counts: dict, key: str) -> str:
-    """The day's gold or elixir over its attacks, or a dash without any.
+    """Gold or elixir over the attacks that brought it, or a dash without any.
 
     Only the main village's attacks: the Builder Base's bring nothing into
     these two counts and would drag the average down.
@@ -260,13 +300,83 @@ def link(parent, text: str, command) -> ctk.CTkButton:
                          corner_radius=6)
 
 
-def segmented(parent, values, variable=None, command=None, **kw):
-    return ctk.CTkSegmentedButton(
-        parent, values=list(values), variable=variable, command=command,
-        font=UI_BOLD, fg_color=FIELD, unselected_color=FIELD,
-        unselected_hover_color=LINE, selected_color=GOLD_DEEP,
-        selected_hover_color=GOLD_DEEP, text_color=INK,
-        text_color_disabled=MUTED, corner_radius=8, border_width=3, **kw)
+class Choice(ctk.CTkFrame):
+    """One of a few, side by side: the one picked is full gold.
+
+    customtkinter's own has a single text colour for all its buttons, and
+    light text does not read on gold.
+    """
+
+    def __init__(self, parent, values, command) -> None:
+        super().__init__(parent, fg_color=FIELD, corner_radius=8)
+        self.command, self.value = command, ""
+        self.buttons = {}
+        for column, value in enumerate(values):
+            button = ctk.CTkButton(
+                self, text=value, height=30, width=20, corner_radius=6,
+                font=UI_BOLD, command=lambda v=value: self.pick(v))
+            button.grid(row=0, column=column, sticky="ew", padx=3, pady=3)
+            self.grid_columnconfigure(column, weight=1, uniform="choice")
+            self.buttons[value] = button
+
+    def pick(self, value: str) -> None:
+        self.set(value)
+        self.command(value)
+
+    def get(self) -> str:
+        return self.value
+
+    def set(self, value: str) -> None:
+        self.value = value
+        for name, button in self.buttons.items():
+            on = name == value
+            button.configure(
+                fg_color=GOLD if on else FIELD,
+                hover_color=GOLD if on else LINE,
+                text_color=ON_GOLD if on else INK,
+                text_color_disabled=ON_GOLD if on else DIM)
+
+    def configure(self, **options) -> None:
+        state = options.pop("state", None)
+        if state:
+            for button in self.buttons.values():
+                button.configure(state=state)
+        if options:
+            super().configure(**options)
+
+
+class NavItem(ctk.CTkFrame):
+    """One line of the menu: icon, name, a red edge on the page on show."""
+
+    def __init__(self, parent, icon: str, text: str, command) -> None:
+        super().__init__(parent, fg_color="transparent", corner_radius=8,
+                         height=44)
+        self.pack_propagate(False)
+        self.chosen = False
+        self.edge = ctk.CTkFrame(self, width=4, height=24, corner_radius=2,
+                                 fg_color="transparent")
+        self.edge.pack(side="left", padx=(4, 8))
+        self.icon = label(self, icon, font=ICONS, colour=MUTED)
+        self.icon.pack(side="left", padx=(0, 12))
+        self.text = label(self, text, font=UI_SECTION, colour=MUTED)
+        self.text.pack(side="left")
+        for part in (self, self.edge, self.icon, self.text):
+            part.bind("<Button-1>", lambda _e: command())
+            part.bind("<Enter>", lambda _e: self._paint(True))
+            part.bind("<Leave>", lambda _e: self._paint(False))
+            part.configure(cursor="hand2")
+
+    def choose(self, on: bool) -> None:
+        self.chosen = on
+        self._paint(False)
+
+    def _paint(self, under_mouse: bool) -> None:
+        lit = self.chosen or under_mouse
+        self.configure(fg_color=FIELD if lit else "transparent")
+        self.edge.configure(fg_color=GOLD if self.chosen else
+                            FIELD if lit else "transparent")
+        for part in (self.icon, self.text):
+            part.configure(text_color=INK if lit else MUTED)
 
 
 class NumberField(ctk.CTkFrame):
@@ -391,9 +501,17 @@ class Launcher:
         self.lines: queue.Queue[str] = queue.Queue()
         self.switches: list = []          # greyed out while the bot runs
         self.fields: list[NumberField] = []
+        self.tiles: list[tuple[str, ctk.CTkLabel]] = []
+        self.rates: list[tuple[ctk.CTkLabel, ctk.CTkLabel]] = []
+        # Walls per hour of play since Avvia. Kept as running sums, so
+        # midnight (when today's tally starts again from 0) does not break it.
+        self.session_walls = 0
+        self.session_seconds = 0.0
+        self.last_seen: tuple[int, float] | None = None
 
         self.village = tk.StringVar(value=HOME)
         self.attack_on = tk.BooleanVar(value=True)
+        self.builder_attack_on = tk.BooleanVar(value=True)
         self.walls_on = tk.BooleanVar(value=True)
         self.coming_soon: list[ctk.CTkSwitch] = []
         self.strategy = tk.StringVar(value="edrag")
@@ -426,43 +544,113 @@ class Launcher:
     # -- layout -----------------------------------------------------------
 
     def _build(self) -> None:
-        header = ctk.CTkFrame(self.root, fg_color=BG, corner_radius=0)
-        header.pack(fill="x", padx=20, pady=(16, 12))
-        label(header, "coc-advisor", font=UI_TITLE, height=30).pack(side="left")
-        self.countdown = label(header, font=UI_BOLD, colour=GOLD)
-        self.countdown.pack(side="right")
+        side = ctk.CTkFrame(self.root, fg_color=SIDE, corner_radius=0,
+                            width=272)
+        side.pack(side="left", fill="y")
+        side.pack_propagate(False)
+        ctk.CTkFrame(self.root, fg_color=LINE, corner_radius=0,
+                     width=1).pack(side="left", fill="y")
+        self.main = ctk.CTkFrame(self.root, fg_color=BG, corner_radius=0)
+        self.main.pack(side="left", fill="both", expand=True,
+                       padx=(28, 16), pady=(20, 16))
 
-        body = ctk.CTkFrame(self.root, fg_color=BG, corner_radius=0)
-        body.pack(fill="both", expand=True, padx=20, pady=(0, 20))
-        left = ctk.CTkFrame(body, fg_color=PANEL, corner_radius=12, width=430)
-        left.pack(side="left", fill="y")
-        left.pack_propagate(False)
-        right = ctk.CTkFrame(body, fg_color=BG, corner_radius=0)
-        right.pack(side="left", fill="both", expand=True, padx=(20, 0))
+        brand = ctk.CTkFrame(side, fg_color="transparent")
+        brand.pack(anchor="w", padx=18, pady=(20, 18))
+        for text, colour in (("COC", INK), (" ADVISOR", GOLD)):
+            label(brand, text, font=UI_BRAND, colour=colour,
+                  height=34).pack(side="left")
+        self.nav = {}
+        for name, icon in PAGES:
+            item = NavItem(side, icon, name,
+                           lambda n=name: self._show_page(n))
+            item.pack(fill="x", padx=12, pady=2)
+            self.nav[name] = item
+        self._build_controls(side)
 
-        self.tab = tk.StringVar(value="Attacco")
-        segmented(left, ("Attacco", "Impostazioni"), self.tab,
-                  self._show_page).pack(fill="x", padx=16, pady=(16, 8))
-        self._build_controls(left)
-        self.pages = {
-            "Attacco": ctk.CTkFrame(left, fg_color=PANEL, corner_radius=0),
-            "Impostazioni": ctk.CTkScrollableFrame(
-                left, fg_color=PANEL, corner_radius=0,
-                scrollbar_button_color=LINE,
-                scrollbar_button_hover_color=MUTED),
-        }
-        self._build_attack(self.pages["Attacco"])
-        self._build_settings(self.pages["Impostazioni"])
-        self._show_page("Attacco")
-        self._build_tally(right)
-        self._build_log(right)
-        self._arrange()
+        self.pages, self.subtitles = {}, {}
+        for name, build in ((DASHBOARD, self._build_dashboard),
+                            (HOME, self._build_home),
+                            (BUILDER, self._build_builder),
+                            (SETTINGS, self._build_settings)):
+            page = ctk.CTkFrame(self.main, fg_color=BG, corner_radius=0)
+            self.pages[name] = page
+            build(page)
+        self._show_page(DASHBOARD)
 
     def _show_page(self, name: str) -> None:
-        self.tab.set(name)
+        self.page = name
         for page in self.pages.values():
             page.pack_forget()
-        self.pages[name].pack(fill="both", expand=True, padx=(16, 8), pady=4)
+        self.pages[name].pack(fill="both", expand=True)
+        for other, item in self.nav.items():
+            item.choose(other == name)
+        if name == HOME:
+            self._refresh_charts()
+
+    def _heading(self, page, name: str, subtitle: str = ""):
+        """The big title of a page; what comes back has room on its right."""
+        top = ctk.CTkFrame(page, fg_color="transparent")
+        top.pack(fill="x", padx=(0, 12), pady=(0, 14))
+        words = ctk.CTkFrame(top, fg_color="transparent")
+        words.pack(side="left")
+        label(words, name.upper(), font=UI_PAGE, height=38).pack(anchor="w")
+        self.subtitles[name] = label(words, subtitle, colour=MUTED)
+        self.subtitles[name].pack(anchor="w")
+        return top
+
+    def _scrolling(self, page):
+        body = ctk.CTkScrollableFrame(
+            page, fg_color=BG, corner_radius=0, scrollbar_button_color=LINE,
+            scrollbar_button_hover_color=MUTED)
+        body.pack(fill="both", expand=True)
+        return body
+
+    def _card(self, parent, title: str = "", note: str = ""):
+        """A framed box; what goes inside it goes in what comes back."""
+        card = ctk.CTkFrame(parent, fg_color=PANEL, corner_radius=12,
+                            border_width=1, border_color=LINE)
+        card.pack(fill="x", padx=(0, 8), pady=(0, 14))
+        inside = ctk.CTkFrame(card, fg_color="transparent")
+        inside.pack(fill="both", expand=True, padx=20, pady=16)
+        if title:
+            label(inside, title, font=UI_SECTION).pack(anchor="w")
+        if note:
+            label(inside, note, font=UI_SMALL, colour=MUTED,
+                  wrap=760).pack(anchor="w", pady=(2, 0))
+        return inside
+
+    def _tiles(self, parent, tiles, columns: int) -> None:
+        """A grid of numbers. `self.tiles` keeps their labels, by key."""
+        grid = ctk.CTkFrame(parent, fg_color="transparent")
+        grid.pack(fill="x", padx=(0, 8), pady=(0, 14))
+        for column in range(columns):
+            grid.grid_columnconfigure(column, weight=1, uniform="tile")
+        for index, (key, title, icon, colour) in enumerate(tiles):
+            row, column = divmod(index, columns)
+            tile = ctk.CTkFrame(grid, fg_color=FIELD, corner_radius=12,
+                                border_width=1, border_color=LINE)
+            tile.grid(row=row, column=column, sticky="nsew",
+                      padx=(0 if column == 0 else 5,
+                            0 if column == columns - 1 else 5),
+                      pady=(0 if row == 0 else 10, 0))
+            top = ctk.CTkFrame(tile, fg_color="transparent")
+            top.pack(anchor="w", padx=14, pady=(12, 0))
+            label(top, icon, font=ICONS_SMALL, colour=colour).pack(
+                side="left", padx=(0, 7))
+            label(top, title.upper(), font=UI_TILE, colour=MUTED).pack(
+                side="left")
+            number = label(tile, "—", font=UI_NUMBER, height=32)
+            number.pack(anchor="w", padx=14, pady=(2, 0))
+            note = label(tile, font=UI_TINY, colour=MUTED, height=16)
+            note.pack(anchor="w", padx=14, pady=(0, 8))
+            if key == SOON:
+                number.configure(text="Coming soon", font=UI_SECTION,
+                                 text_color=GOLD)
+                note.configure(text="famigli, truppe e pozioni")
+            elif key == RATE:
+                self.rates.append((number, note))
+            else:
+                self.tiles.append((key, number))
 
     def _switch(self, parent, text: str, var, note: str = "",
                 command=None) -> ctk.CTkSwitch:
@@ -474,7 +662,7 @@ class Launcher:
         switch.pack(anchor="w", pady=(10, 0))
         self.switches.append(switch)
         if note:
-            label(parent, note, font=UI_SMALL, colour=MUTED, wrap=330).pack(
+            label(parent, note, font=UI_SMALL, colour=MUTED, wrap=720).pack(
                 anchor="w", padx=(46, 0))
         return switch
 
@@ -485,7 +673,7 @@ class Launcher:
         remembered: nothing reads it.
         """
         row = ctk.CTkFrame(parent, fg_color="transparent")
-        row.pack(fill="x", padx=(0, 8), pady=(8, 0))
+        row.pack(fill="x", pady=(10, 0))
         switch = ctk.CTkSwitch(row, text=text, font=UI_BOLD,
                                text_color=INK, text_color_disabled=MUTED,
                                fg_color=LINE, progress_color=GOLD,
@@ -493,44 +681,106 @@ class Launcher:
         switch.pack(side="left")
         self.coming_soon.append(switch)
         label(row, "Coming soon", font=UI_SMALL, colour=GOLD).pack(
-            side="right")
+            side="left", padx=(14, 0))
 
-    def _build_attack(self, page) -> None:
-        label(page, "Dove attacca", font=UI_SECTION).pack(anchor="w",
-                                                          pady=(8, 6))
-        self.village_menu = segmented(page, (HOME, BUILDER), self.village,
-                                      lambda _v: self._show_village())
-        self.village_menu.pack(fill="x", padx=(0, 8))
-        self.switches.append(self.village_menu)
+    # -- the four pages ---------------------------------------------------
 
-        self.village_pages = {
-            HOME: ctk.CTkFrame(page, fg_color=PANEL, corner_radius=0),
-            BUILDER: ctk.CTkFrame(page, fg_color=PANEL, corner_radius=0)}
-        home, builder = (self.village_pages[v] for v in (HOME, BUILDER))
-        self._switch(home, "Attacca", self.attack_on)
-        self._strategies(home, HOME_STRATEGIES, self.strategy)
-        self._switch(home, "Migliora i muri", self.walls_on,
+    def _build_dashboard(self, page) -> None:
+        top = self._heading(page, DASHBOARD)
+        self.history_link = link(top, "", self._toggle_history)
+        self.history_link.pack(side="right", anchor="s")
+        self._tiles(page, DASHBOARD_TILES, 3)
+        self.history = HistoryTable(page)
+        self.history_open = False
+        self._build_log(page)
+        self._arrange()
+
+    def _build_home(self, page) -> None:
+        self._heading(page, HOME)
+        body = self._scrolling(page)
+        label(body, "Oggi", font=UI_SECTION).pack(anchor="w", pady=(0, 8))
+        self._tiles(body, HOME_TILES, 4)
+        self._build_averages(body)
+
+        attack = self._card(body, STRATEGY_TITLE)
+        self._switch(attack, "Attacca", self.attack_on)
+        self._strategies(attack, HOME_STRATEGIES, self.strategy)
+        upgrades = self._card(body, "Miglioramenti")
+        self._switch(upgrades, "Migliora i muri", self.walls_on,
                      "Un muro a giro, con la risorsa più abbondante.")
         for text in COMING_SOON:
-            self._coming_soon(home, text)
-        label(builder, "Strategia", font=UI_SECTION).pack(anchor="w",
-                                                          pady=(14, 0))
+            self._coming_soon(upgrades, text)
+        self._build_charts(body)            # last: looked at now and then
+
+    def _build_averages(self, parent) -> None:
+        card = self._card(parent, "Risorse medie d'attacco")
+        table = ctk.CTkFrame(card, fg_color="transparent")
+        table.pack(fill="x", pady=(8, 0))
+        heads = [text for _key, text, _colour in AVERAGES] + ["Attacchi"]
+        for column, text in enumerate(heads, start=1):
+            label(table, text, font=UI_SMALL, colour=MUTED).grid(
+                row=0, column=column, sticky="w")
+        for column in range(4):
+            table.grid_columnconfigure(column, weight=1, uniform="average")
+        self.averages: dict[tuple[str, str], ctk.CTkLabel] = {}
+        for row, when in enumerate((TODAY, EVER), start=1):
+            label(table, when, font=UI_BOLD).grid(row=row, column=0,
+                                                  sticky="w", pady=4)
+            keys = [key for key, *_ in AVERAGES] + [ATTACCHI_CASA]
+            for column, key in enumerate(keys, start=1):
+                number = label(table, "—", font=UI_NUMBER, height=30)
+                number.grid(row=row, column=column, sticky="w", pady=4)
+                self.averages[when, key] = number
+
+    def _build_charts(self, parent) -> None:
+        card = self._card(parent)
+        top = ctk.CTkFrame(card, fg_color="transparent")
+        top.pack(fill="x")
+        label(top, "Risorse medie d'attacco, ora per ora", font=UI_SECTION).pack(side="left")
+        for mark, name, colour in (("■", "Elisir", ELIXIR_SERIES),
+                                   ("●", "Oro", GOLD_SERIES)):
+            label(top, name, font=UI_SMALL).pack(side="right", padx=(4, 0))
+            label(top, mark, font=UI_SMALL, colour=colour).pack(
+                side="right", padx=(14, 0))
+        self.chart_words = label(card, CHART_HINT, font=UI_SMALL,
+                                 colour=MUTED)
+        self.chart_words.pack(anchor="w", pady=(2, 0))
+        scale = ctk.ScalingTracker.get_window_scaling(self.root)
+        self.charts = []
+        for title, hours in (("Dall'ultimo avvio", medie.last_run),
+                             ("Tutti i giorni insieme", medie.every_day)):
+            label(card, title, font=UI_BOLD).pack(anchor="w", pady=(10, 0))
+            chart = HourChart(card, scale, self._say_hour)
+            chart.pack(fill="x")
+            self.charts.append((chart, hours))
+        label(card, f"Punto vuoto: meno di {FEW_ATTACKS} attacchi in "
+              "quell'ora, media poco affidabile.", font=UI_SMALL,
+              colour=MUTED).pack(anchor="w")
+
+    def _say_hour(self, hour) -> None:
+        self.chart_words.configure(
+            text=hour_words(hour) if hour else CHART_HINT,
+            text_color=INK if hour else MUTED)
+
+    def _refresh_charts(self) -> None:
+        for chart, hours in self.charts:
+            chart.show(hours())
+
+    def _build_builder(self, page) -> None:
+        self._heading(page, BUILDER)
+        builder = self._card(
+            self._scrolling(page), STRATEGY_TITLE,
+            "Qui il bot attacca soltanto: i muri li migliora nel villaggio "
+            "principale.")
+        self._switch(builder, "Attacca", self.builder_attack_on)
         self._strategies(builder, BUILDER_STRATEGIES, self.builder_strategy)
         self.farm_box = ctk.CTkFrame(builder, fg_color="transparent")
-        row = ctk.CTkFrame(self.farm_box, fg_color="transparent")
-        row.pack(fill="x", padx=(0, 8))
-        label(row, "Quanti giri fare", font=UI_BOLD).pack(side="left")
-        field = NumberField(row, self.farm_rounds, step=1, low=1, high=100,
-                            width=44, unit="giri")
-        field.pack(side="right")
-        self.fields.append(field)
+        self._number(self.farm_box, "Quanti giri fare",
+                             self.farm_rounds, step=1, low=1, high=100,
+                             width=44, unit="giri")
         label(self.farm_box, "Più giri fai, più trofei perdi. Finiti i giri "
               "il bot si ferma.", font=UI_SMALL, colour=GOLD,
-              wrap=370).pack(anchor="w", pady=(4, 0))
-        self.builder_note = label(
-            builder, "Qui il bot attacca soltanto: i muri li migliora nel "
-            "villaggio principale.", font=UI_SMALL, colour=MUTED, wrap=370)
-        self.builder_note.pack(anchor="w", pady=(12, 0))
+              wrap=720).pack(anchor="w", pady=(4, 0))
         self.builder_strategy.trace_add("write",
                                         lambda *_: self._show_farming())
         self._show_farming()
@@ -542,17 +792,16 @@ class Launcher:
     def _show_farming(self) -> None:
         """How many rounds to do: asked only for the surrender strategy."""
         if self.builder_strategy.get() == "elisir":
-            self.farm_box.pack(fill="x", pady=(12, 0),
-                               before=self.builder_note)
+            self.farm_box.pack(fill="x", pady=(6, 0))
         else:
             self.farm_box.pack_forget()
 
     def _strategies(self, parent, strategies, var) -> None:
         for strategy in strategies:
             row = ctk.CTkFrame(parent, fg_color=FIELD, corner_radius=8)
-            row.pack(fill="x", pady=(8, 0), padx=(0, 8))
+            row.pack(fill="x", pady=(10, 0))
             words = ctk.CTkFrame(row, fg_color="transparent")
-            words.pack(side="left", padx=12, pady=8)
+            words.pack(side="left", padx=14, pady=10)
             radio = ctk.CTkRadioButton(
                 words, text=strategy.name, value=strategy.key, variable=var,
                 font=UI_BOLD, text_color=INK, text_color_disabled=MUTED,
@@ -564,19 +813,26 @@ class Launcher:
             else:
                 radio.configure(state="disabled")
             label(words, strategy.summary, font=UI_SMALL, colour=MUTED,
-                  wrap=280).pack(anchor="w", padx=(26, 0))
+                  wrap=600).pack(anchor="w", padx=(26, 0))
             if strategy.ready:
                 ctk.CTkButton(
                     row, text="?", width=30, height=30, corner_radius=15,
                     font=UI_SECTION, fg_color=LINE, hover_color=GOLD,
                     text_color=INK,
                     command=lambda s=strategy: self._explain(s)).pack(
-                    side="right", padx=12)
+                    side="right", padx=14)
 
     def _show_village(self) -> None:
-        for page in self.village_pages.values():
-            page.pack_forget()
-        self.village_pages[self.village.get()].pack(fill="x")
+        """Each village's page says whether the bot is going to work there."""
+        chosen = self.village.get()
+        for name in (HOME, BUILDER):
+            self.subtitles[name].configure(
+                text="Il bot attacca qui." if name == chosen else
+                "Il bot adesso attacca nell'altro villaggio: lo cambi in "
+                "basso a sinistra.",
+                text_color=MUTED if name == chosen else GOLD)
+        self.subtitles[DASHBOARD].configure(
+            text=f"I numeri di oggi. Attacca nel {chosen.lower()}.")
 
     def _explain(self, strategy: Strategy) -> None:
         old = getattr(self, "help", None)
@@ -608,58 +864,57 @@ class Launcher:
     def _number(self, parent, title: str, var, note: str = "",
                 **options) -> NumberField:
         row = ctk.CTkFrame(parent, fg_color="transparent")
-        row.pack(fill="x", pady=(10, 0))
-        label(row, title, font=UI_BOLD).pack(side="left")
+        row.pack(fill="x", pady=(12, 0))
         field = NumberField(row, var, **options)
-        field.pack(side="right")
+        field.pack(side="right", padx=(16, 0))
         self.fields.append(field)
+        words = ctk.CTkFrame(row, fg_color="transparent")
+        words.pack(side="left")
+        label(words, title, font=UI_BOLD).pack(anchor="w")
         if note:
-            label(parent, note, font=UI_SMALL, colour=MUTED, wrap=360).pack(
-                anchor="w", pady=(2, 0))
+            label(words, note, font=UI_SMALL, colour=MUTED, wrap=520).pack(
+                anchor="w")
         return field
 
-    def _group(self, parent, title: str) -> None:
-        label(parent, title, font=UI_SECTION, colour=GOLD).pack(
-            anchor="w", pady=(18, 0))
-        ctk.CTkFrame(parent, height=1, fg_color=LINE, corner_radius=0).pack(
-            fill="x", pady=(6, 0))
-
     def _build_settings(self, page) -> None:
+        self._heading(page, SETTINGS, "Si cambiano a bot fermo e valgono dal "
+                      "prossimo avvio.")
+        body = self._scrolling(page)
         money = dict(step=STEP, low=0, high=20_000_000)
-        self._group(page, "Villaggio principale")
-        self._number(page, "Oro del nemico, almeno", self.min_gold, **money)
-        self._number(page, "Elisir del nemico, almeno", self.min_elixir,
+        home = self._card(body, HOME)
+        self._number(home, "Oro del nemico, almeno", self.min_gold, **money)
+        self._number(home, "Elisir del nemico, almeno", self.min_elixir,
                      "Ne basta uno dei due. Dopo 15 villaggi sotto soglia "
                      "attacca comunque.", **money)
-        self._number(page, "Risorse da lasciare in cassa", self.min_storage,
+        self._number(home, "Risorse da lasciare in cassa", self.min_storage,
                      "Oro ed elisir che il bot non spende mai nei muri.",
                      **money)
-        self._number(page, "Raffica di muri sopra", self.burst_above,
+        self._number(home, "Raffica di muri sopra", self.burst_above,
                      "Oltre questa cifra migliora un muro dopo l'altro, "
                      "finché non torna alle risorse da lasciare in cassa.",
                      step=STEP, low=1_000_000, high=20_000_000)
 
-        self._group(page, "Villaggio secondario")
-        label(page, "Per ora niente da regolare: attacca il primo avversario "
-              "che trova.", font=UI_SMALL, colour=MUTED, wrap=360).pack(
-            anchor="w", pady=(8, 0))
+        self._card(body, BUILDER, "Per ora niente da regolare: attacca il "
+                   "primo avversario che trova.")
 
-        self._group(page, "Generali")
-        self._switch(page, "Pause automatiche", self.breaks_on,
+        general = self._card(body, "Generali")
+        self._switch(general, "Pause automatiche", self.breaks_on,
                      "Ogni 1-3 ore chiude il gioco per 10-25 minuti.")
-        self._switch(page, "Tieni sveglio il PC", self.stay_awake,
+        self._switch(general, "Tieni sveglio il PC", self.stay_awake,
                      "Niente sospensione mentre il bot gira: lo schermo "
                      "resta acceso. Chiudere il portatile lo sospende comunque.")
-        self._switch(page, "Avvia e riavvia MEmu da solo", self.handle_memu,
+        self._switch(general, "Avvia e riavvia MEmu da solo",
+                     self.handle_memu,
                      "Lo accende se è spento e lo riavvia a ogni pausa: dopo "
                      "molte ore MEmu si impianta.")
-        self._number(page, "Se entra un altro dispositivo", self.other_device,
+        self._number(general, "Se entra un altro dispositivo",
+                     self.other_device,
                      "Quanto aspetta prima di riprendersi il villaggio, se lo "
                      "apri dal telefono o da un altro PC.",
                      step=1, low=1, high=30, width=40, unit="min")
-        self.reset_link = link(page, "Ripristina i valori consigliati",
+        self.reset_link = link(body, "Ripristina i valori consigliati",
                                self._reset_settings)
-        self.reset_link.pack(anchor="w", pady=(16, 12))
+        self.reset_link.pack(anchor="w", pady=(0, 12))
         self.switches.append(self.reset_link)
 
     def _reset_settings(self) -> None:
@@ -672,13 +927,28 @@ class Launcher:
                            (self.handle_memu, True)):
             var.set(value)
 
-    def _build_controls(self, parent) -> None:
-        controls = ctk.CTkFrame(parent, fg_color=PANEL, corner_radius=0)
-        controls.pack(side="bottom", fill="x", padx=16, pady=(4, 16))
-        ctk.CTkFrame(controls, height=1, fg_color=LINE, corner_radius=0).pack(
-            fill="x", pady=(0, 4))
+    # -- bottom left: in reach from every page ----------------------------
 
-        self._switch(controls, "⏱  Spegnimento automatico", self.timer_on,
+    def _build_controls(self, parent) -> None:
+        controls = ctk.CTkFrame(parent, fg_color="transparent")
+        controls.pack(side="bottom", fill="x", padx=16, pady=(4, 16))
+
+        label(controls, "Dove attacca", font=UI_SMALL, colour=MUTED).pack(
+            anchor="w", pady=(0, 4))
+        self.village_menu = Choice(
+            controls, VILLAGE_SHORT.values(),
+            lambda short: self.village.set(
+                next(v for v, s in VILLAGE_SHORT.items() if s == short)))
+        self.village_menu.pack(fill="x")
+        self.switches.append(self.village_menu)
+
+        def follow(*_):
+            self.village_menu.set(VILLAGE_SHORT[self.village.get()])
+            self._show_village()
+        self.village.trace_add("write", follow)
+        self.village_menu.set(VILLAGE_SHORT[self.village.get()])
+
+        self._switch(controls, "Spegnimento automatico", self.timer_on,
                      command=self._show_timer)
         # Only there when the timer is on: it is for the odd occasion.
         self.timer_more = ctk.CTkFrame(controls, fg_color="transparent",
@@ -687,43 +957,54 @@ class Launcher:
         self.timer_details = ctk.CTkFrame(self.timer_more,
                                           fg_color="transparent")
         row = ctk.CTkFrame(self.timer_details, fg_color="transparent")
-        row.pack(fill="x", padx=(46, 0), pady=(6, 0))
-        label(row, "dopo").pack(side="left", padx=(0, 8))
+        row.pack(fill="x", pady=(6, 0))
         for var, high, step, unit in ((self.timer_hours, 48, 1, "ore"),
                                       (self.timer_mins, 59, 5, "min")):
             field = NumberField(row, var, step=step, low=0, high=high,
-                                width=34, unit=unit)
-            field.pack(side="left", padx=(0, 8))
+                                width=30, unit=unit)
+            field.pack(side="left", padx=(0, 6))
             self.fields.append(field)
-        label(self.timer_details, "Allo scadere finisce il giro in corso, poi "
-              "si ferma.", font=UI_SMALL, colour=MUTED).pack(
-            anchor="w", padx=(46, 0), pady=(4, 0))
+        label(self.timer_details, "Allo scadere finisce il giro in corso, "
+              "poi si ferma.", font=UI_SMALL, colour=MUTED, wrap=236).pack(
+            anchor="w", pady=(4, 0))
         self._switch(self.timer_details, "Chiudi anche MEmu",
                      self.timer_closes)
 
-        buttons = ctk.CTkFrame(controls, fg_color="transparent")
-        buttons.pack(fill="x", pady=(14, 0))
+        # Why Avvia did nothing: the log may be on a page not on show.
+        self.notice = label(controls, font=UI_SMALL, colour=GOLD, wrap=236)
         self.start_button = ctk.CTkButton(
-            buttons, text="Avvia il bot", command=self.start, height=78,
-            font=UI_SECTION, corner_radius=8, fg_color=GOLD,
+            controls, text=START, command=self.start, height=52,
+            font=UI_SECTION, corner_radius=10, fg_color=GOLD,
             hover_color=GOLD_HOVER, text_color=ON_GOLD,
             text_color_disabled="#ffffff")
-        self.start_button.pack(side="left", fill="x", expand=True)
-        side = ctk.CTkFrame(buttons, fg_color="transparent")
-        side.pack(side="left", padx=(10, 0))
+        self.start_button.pack(fill="x", pady=(14, 0))
+        buttons = ctk.CTkFrame(controls, fg_color="transparent")
+        buttons.pack(fill="x", pady=(8, 0))
+        look = dict(height=38, width=100, font=UI_BOLD, corner_radius=10,
+                    fg_color=SIDE, border_width=1, border_color=LINE,
+                    text_color=INK, text_color_disabled=DIM,
+                    state="disabled")
         self.pause_button = ctk.CTkButton(
-            side, text="Pausa", command=self.toggle_pause, height=36,
-            width=110, font=UI_BOLD, corner_radius=8, fg_color=FIELD,
-            hover_color=BLUE_DEEP, text_color=INK,
-            text_color_disabled="#666c77", state="disabled")
-        self.pause_button.pack(pady=(0, 6))
+            buttons, text=PAUSE, command=self.toggle_pause,
+            hover_color=BLUE_DEEP, **look)
+        self.pause_button.pack(side="left", fill="x", expand=True,
+                               padx=(0, 8))
         self.stop_button = ctk.CTkButton(
-            side, text="Ferma", command=self.stop, height=36, width=110,
-            font=UI_BOLD, corner_radius=8, fg_color=FIELD,
-            hover_color=RED, text_color=INK, text_color_disabled="#666c77",
-            state="disabled")
-        self.stop_button.pack()
+            buttons, text=STOP, command=self.stop, hover_color=RED_DEEP,
+            **look)
+        self.stop_button.pack(side="left", fill="x", expand=True)
+        self.countdown = label(controls, font=UI_SMALL, colour=GOLD)
         self._show_timer()
+
+    def _notify(self, text: str) -> None:
+        """Say it above the button, and in the log; empty takes it away."""
+        self.notice.configure(text=text)
+        if text:
+            self._write(text + "\n")
+            self.notice.pack(anchor="w", pady=(12, 0),
+                             before=self.start_button)
+        else:
+            self.notice.pack_forget()
 
     def _show_timer(self) -> None:
         if self.timer_on.get():
@@ -741,83 +1022,13 @@ class Launcher:
 
     def _show_countdown(self) -> None:
         if self.process is None or self.stop_at is None:
-            text = ""
-        elif time.time() < self.stop_at:
-            text = "⏱  si ferma tra " + elapsed(self.stop_at - time.time())
-        else:
-            text = "⏱  finisce il giro e si ferma"
-        self.countdown.configure(text=text)
-
-    def _build_tally(self, parent) -> None:
-        self.tally = tally = ctk.CTkFrame(parent, fg_color=PANEL,
-                                          corner_radius=12)
-        top = ctk.CTkFrame(tally, fg_color="transparent")
-        top.pack(fill="x", padx=18, pady=(12, 0))
-        label(top, "Oggi", font=UI_SECTION).pack(side="left")
-        self.playtime = label(top, font=UI_SMALL, colour=MUTED)
-        self.playtime.pack(side="right")
-
-        numbers = ctk.CTkFrame(tally, fg_color="transparent")
-        numbers.pack(fill="x", padx=18, pady=(6, 0))
-        # Walls per hour of play since Avvia: what the bot gets through now,
-        # with this army and these thresholds. Kept as running sums, so
-        # midnight (when today's tally starts again from 0) does not break it.
-        main = ctk.CTkFrame(numbers, fg_color="transparent")
-        main.grid(row=0, column=0, rowspan=2, sticky="nw", padx=(0, 24))
-        self.rate = label(main, "—", font=UI_HERO, colour=GOLD, height=44)
-        self.rate.pack(anchor="w")
-        label(main, "muri all'ora", font=UI_BOLD).pack(anchor="w")
-        self.rate_note = label(main, font=UI_SMALL, colour=MUTED, wrap=150)
-        self.rate_note.pack(anchor="w")
-        self.session_walls = 0
-        self.session_seconds = 0.0
-        self.last_seen: tuple[int, float] | None = None
-
-        self.tiles: dict[str, ctk.CTkLabel] = {}
-        for index, (key, title) in enumerate(TILES):
-            tile = ctk.CTkFrame(numbers, fg_color="transparent")
-            tile.grid(row=index // 3, column=1 + index % 3, sticky="nw",
-                      pady=(0, 8))
-            number = label(tile, "0", font=UI_NUMBER, height=28)
-            number.pack(anchor="w")
-            label(tile, title, font=UI_SMALL, colour=MUTED).pack(anchor="w")
-            self.tiles[key] = number
-        for column in (1, 2, 3):
-            numbers.grid_columnconfigure(column, weight=1, uniform="tile")
-
-        ctk.CTkFrame(numbers, height=1, fg_color=LINE, corner_radius=0).grid(
-            row=2, column=0, columnspan=4, sticky="ew", pady=(2, 8))
-        title = ctk.CTkFrame(numbers, fg_color="transparent")
-        title.grid(row=3, column=0, sticky="nw", padx=(0, 24))
-        label(title, "Risorse medie\nd'attacco", font=UI_BOLD,
-              height=36).pack(anchor="w")
-        self.chart_mark = label(title, "Grafico ▸", font=UI_SMALL,
-                                colour=GOLD, cursor="hand2")
-        self.chart_mark.pack(anchor="w")
-        self.chart = HourPopup(self.chart_mark)
-        self.averages: dict[str, ctk.CTkLabel] = {}
-        for column, (key, text) in enumerate(AVERAGES, start=1):
-            tile = ctk.CTkFrame(numbers, fg_color="transparent")
-            tile.grid(row=3, column=column, sticky="nw")
-            number = label(tile, "—", font=UI_NUMBER, height=28)
-            number.pack(anchor="w")
-            label(tile, text, font=UI_SMALL, colour=MUTED).pack(anchor="w")
-            self.averages[key] = number
-        tile = ctk.CTkFrame(numbers, fg_color="transparent")
-        tile.grid(row=3, column=3, sticky="nw")
-        label(tile, "Coming soon", font=UI_BOLD, colour=GOLD,
-              height=28).pack(anchor="w")
-        label(tile, "Miglioramenti famigli / pozioni\ncon elisir nero",
-              font=UI_SMALL, colour=MUTED).pack(anchor="w")
-
-        foot = ctk.CTkFrame(tally, fg_color="transparent")
-        foot.pack(fill="x", padx=(18, 12), pady=(2, 8))
-        self.footnote = label(foot, font=UI_SMALL, colour=MUTED)
-        self.footnote.pack(side="left")
-        self.history_link = link(foot, "", self._toggle_history)
-        self.history_link.pack(side="right")
-        self.history = HistoryTable(tally)
-        self.history_open = False
+            self.countdown.pack_forget()
+            return
+        left = self.stop_at - time.time()
+        self.countdown.configure(
+            text=f"Si ferma tra {elapsed(left)}" if left > 0
+            else "Finisce il giro e si ferma")
+        self.countdown.pack(anchor="w", pady=(8, 0))
 
     def _build_log(self, parent) -> None:
         self.log_top = top = ctk.CTkFrame(parent, fg_color="transparent")
@@ -831,9 +1042,10 @@ class Launcher:
         link(top, "Pulisci", self._clear_log).pack(side="right", padx=4)
         self.log = ctk.CTkTextbox(
             parent, font=MONO, fg_color=LOG_BG, text_color=INK, wrap="word",
-            corner_radius=12, scrollbar_button_color=LINE,
+            corner_radius=12, border_width=1, border_color=LINE,
+            scrollbar_button_color=LINE,
             scrollbar_button_hover_color=MUTED, state="disabled")
-        for tag, colour in (("time", "#646973"), ("ok", GREEN), ("bad", RED),
+        for tag, colour in (("time", DIM), ("ok", GREEN), ("bad", RED),
                             ("warn", GOLD), ("head", BLUE)):
             self.log.tag_config(tag, foreground=colour)
         self._write("Pronto. Scegli dove attaccare e premi Avvia il bot.\n")
@@ -841,25 +1053,21 @@ class Launcher:
                     "controlli. Per cambiare qualcosa: Ferma, cambia, "
                     "riavvia.\n")
 
-    # -- what the right-hand side shows -----------------------------------
-
     def _arrange(self) -> None:
         """The history takes the log's place; the log can also just fold."""
-        for part in (self.tally, self.history, self.log_top, self.log):
+        for part in (self.history, self.log_top, self.log):
             part.pack_forget()
         self.history_link.configure(
-            text="Nascondi lo storico  ▲" if self.history_open
-            else "Vedi lo storico  ▼")
+            text="Torna al log" if self.history_open
+            else "Storico dei giorni")
         self.log_arrow.configure(
             text=("▼" if self.log_open else "▶") + "  Cosa sta facendo")
         if self.history_open:
-            self.tally.pack(fill="both", expand=True)
-            self.history.pack(fill="both", expand=True, padx=12, pady=(0, 12))
+            self.history.pack(fill="both", expand=True, padx=(0, 8))
             return
-        self.tally.pack(fill="x", pady=(0, 14))
-        self.log_top.pack(fill="x", pady=(0, 6))
+        self.log_top.pack(fill="x", padx=(0, 8), pady=(0, 6))
         if self.log_open:
-            self.log.pack(fill="both", expand=True)
+            self.log.pack(fill="both", expand=True, padx=(0, 8))
             self.log.see("end")
 
     def _toggle_history(self) -> None:
@@ -879,10 +1087,11 @@ class Launcher:
         self.state = state
         if self.started_at is None or state == "fermo":
             self.start_button.configure(
-                text="Avvia il bot", state="normal", fg_color=GOLD)
-            self.stop_button.configure(state="disabled", fg_color=FIELD)
-            self.pause_button.configure(text="Pausa", state="disabled",
-                                        fg_color=FIELD)
+                text=START, state="normal", fg_color=GOLD)
+            self.stop_button.configure(state="disabled", fg_color=SIDE,
+                                       border_color=LINE)
+            self.pause_button.configure(text=PAUSE, state="disabled",
+                                        fg_color=SIDE)
             return
         text, colour = {
             "pausa": ("PAUSA AUTOMATICA", BLUE_DEEP),
@@ -896,12 +1105,13 @@ class Launcher:
         self.start_button.configure(
             text=f"{dot}  {text}\nda {elapsed(passed)}", state="disabled",
             fg_color=colour)
-        self.stop_button.configure(state="normal", fg_color=RED_DEEP)
+        self.stop_button.configure(state="normal", fg_color=SIDE,
+                                   border_color=RED)
         asked = state in ("in arrivo", "sospeso")
         self.pause_button.configure(
-            text="Riprendi" if asked else "Pausa",
+            text=RESUME if asked else PAUSE,
             state="disabled" if state == "pausa" else "normal",
-            fg_color=GREEN_DEEP if asked else FIELD)
+            fg_color=GREEN_DEEP if asked else SIDE)
 
     def _tick(self) -> None:
         """Once a second: the running time and what is left on the timer."""
@@ -922,6 +1132,7 @@ class Launcher:
         return {"villaggio": self.village,
                 "attacca": self.attack_on, "muri": self.walls_on,
                 "strategia": self.strategy,
+                "attacca_secondario": self.builder_attack_on,
                 "strategia_secondario": self.builder_strategy,
                 "giri_elisir": self.farm_rounds,
                 "pause": self.breaks_on,
@@ -1006,21 +1217,28 @@ class Launcher:
             return
         at_home = self.village.get() == HOME
         if at_home and not (self.attack_on.get() or self.walls_on.get()):
-            self._write("Accendi almeno uno fra Attacca e Migliora i muri.\n")
-            self._show_page("Attacco")
+            self._notify("Accendi almeno uno fra Attacca e Migliora i muri.")
+            self._show_page(HOME)
+            return
+        if not at_home and not self.builder_attack_on.get():
+            # Attacking is all it can do there: with that off, nothing is left.
+            self._notify("Nel villaggio secondario Attacca è spento: "
+                         "accendilo, oppure scegli il principale.")
+            self._show_page(BUILDER)
             return
         if any(field.commit() is None for field in self.fields):
-            self._write("Un numero è vuoto: scrivilo e riprova.\n")
+            self._notify("Un numero è vuoto: scrivilo e riprova.")
             return
         if self.timer_on.get() and not self.timer_minutes():
-            self._write("Lo spegnimento automatico è acceso ma segna zero: "
-                        "scrivi ore o minuti, oppure spegnilo.\n")
+            self._notify("Lo spegnimento automatico è acceso ma segna zero: "
+                         "scrivi ore o minuti, oppure spegnilo.")
             return
         if at_home and self.burst_above.get() <= self.min_storage.get():
-            self._write("La raffica di muri deve partire sopra le risorse da "
-                        "lasciare in cassa: alza \"Raffica di muri sopra\".\n")
-            self._show_page("Impostazioni")
+            self._notify("La raffica di muri deve partire sopra le risorse da "
+                         "lasciare in cassa: alza \"Raffica di muri sopra\".")
+            self._show_page(SETTINGS)
             return
+        self._notify("")
         self._save()
         PAUSE_FILE.unlink(missing_ok=True)
 
@@ -1034,7 +1252,7 @@ class Launcher:
                 creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
             )
         except OSError as exc:
-            self._write(f"non riesco ad avviare il runner: {exc}\n")
+            self._notify(f"non riesco ad avviare il runner: {exc}")
             return
         threading.Thread(target=self._pump, daemon=True).start()
         self._settings_enabled(False)
@@ -1147,18 +1365,19 @@ class Launcher:
 
     def _refresh_tally(self) -> None:
         today = diario.today()
-        for key, number in self.tiles.items():
-            number.configure(text=spaced(counted(today, key)))
-        for key, number in self.averages.items():
-            number.configure(text=per_attack(today, key))
-        self.footnote.configure(text="   ·   ".join(
-            f"{spaced(int(today.get(key, 0)))} {title}"
-            for key, title in FOOTNOTE))
+        for key, number in self.tiles:
+            number.configure(text=shown(today, key))
+        for when, counts in ((TODAY, today), (EVER, ever())):
+            for key, *_ in AVERAGES:
+                self.averages[when, key].configure(
+                    text=per_attack(counts, key))
+            self.averages[when, ATTACCHI_CASA].configure(
+                text=shown(counts, ATTACCHI_CASA))
         if self.history_open:
             self.history.refresh()
+        if self.page == HOME:
+            self._refresh_charts()
         played = today.get(diario.TEMPO)
-        self.playtime.configure(
-            text=f"tempo di gioco {diario.duration(played)}")
         self._count_session(int(today.get(diario.MURI, 0)), float(played or 0))
         self.root.after(3000, self._refresh_tally)
 
@@ -1176,10 +1395,11 @@ class Launcher:
         self.last_seen = (walls, seconds)
         session = diario.per_hour(self.session_walls, self.session_seconds)
         rate = session or diario.per_hour(walls, seconds)
-        self.rate.configure(text=rate or "—")
-        self.rate_note.configure(
-            text="da quando l'hai avviato" if session else
-            "media di oggi" if rate else "stima dopo 20 min di gioco")
+        for number, note in self.rates:
+            number.configure(text=rate or "—")
+            note.configure(
+                text="da quando l'hai avviato" if session else
+                "media di oggi" if rate else "stima dopo 20 min di gioco")
 
     def _on_close(self) -> None:
         if self.process is not None:
@@ -1280,15 +1500,17 @@ def short(value: int) -> str:
 class HourChart(tk.Canvas):
     """Gold and elixir an attack brings in, one point for each hour."""
 
-    WIDTH, HEIGHT = 540, 178
+    WIDTH, HEIGHT = 540, 190                # the width follows the window
     LEFT, RIGHT, TOP, BOTTOM = 48, 58, 12, 40
 
     def __init__(self, parent, scale: float, on_hour) -> None:
         self.k, self.on_hour = scale, on_hour
+        self.wide, self.hours = self.WIDTH, []
         super().__init__(parent, width=self.WIDTH * scale,
                          height=self.HEIGHT * scale, bg=PANEL,
                          highlightthickness=0)
         self.columns: list[tuple[float, object]] = []
+        self.bind("<Configure>", self._resized)
         self.bind("<Motion>", self._point)
         self.bind("<Leave>", lambda _e: self._point(None))
 
@@ -1299,16 +1521,28 @@ class HourChart(tk.Canvas):
     def _line(self, *points, **options) -> None:
         self.create_line(*(p * self.k for p in points), **options)
 
-    def draw(self, hours: list) -> None:
+    def _resized(self, event) -> None:
+        if abs(event.width / self.k - self.wide) > 1:
+            self.wide = event.width / self.k
+            self.draw()
+
+    def show(self, hours: list) -> None:
+        """Draw these, unless they are already up: the mouse may be on it."""
+        if hours != self.hours or not self.find_all():
+            self.hours = hours
+            self.draw()
+
+    def draw(self) -> None:
+        hours = self.hours
         self.delete("all")
         self.columns = []
         values = [v for h in hours for v in (h.gold, h.elixir) if v is not None]
         if not values:
-            self._text(self.WIDTH / 2, self.HEIGHT / 2,
+            self._text(self.wide / 2, self.HEIGHT / 2,
                        "Ancora nessun attacco finito.")
             return
         steps = axis_steps(min(values), max(values))
-        left, right = self.LEFT, self.WIDTH - self.RIGHT
+        left, right = self.LEFT, self.wide - self.RIGHT
         top, bottom = self.TOP, self.HEIGHT - self.BOTTOM
 
         def height(value):
@@ -1383,98 +1617,6 @@ def hour_words(hour) -> str:
             + ("attacco" if hour.attacks == 1 else "attacchi"))
 
 
-class HourPopup:
-    """The two charts, up while the mouse is on the word or on them."""
-
-    HINT = "Passa sul grafico per leggere i valori di un'ora."
-
-    def __init__(self, mark) -> None:
-        self.mark, self.window, self.waiting = mark, None, None
-        mark.bind("<Enter>", self._enter)
-        mark.bind("<Leave>", self._leave)
-
-    def _enter(self, _event=None) -> None:
-        if self.waiting is not None:
-            self.mark.after_cancel(self.waiting)
-            self.waiting = None
-        if self.window is None:
-            self.show()
-
-    def _leave(self, _event=None) -> None:
-        # A moment to cross from the word to the charts.
-        if self.waiting is None:
-            self.waiting = self.mark.after(250, self._close_if_away)
-
-    def _close_if_away(self) -> None:
-        self.waiting = None
-        if self.window is None:
-            return
-        x, y = self.mark.winfo_pointerxy()
-        for part in (self.window, self.mark):
-            left, top = part.winfo_rootx(), part.winfo_rooty()
-            if (left <= x < left + part.winfo_width()
-                    and top <= y < top + part.winfo_height()):
-                self.waiting = self.mark.after(250, self._close_if_away)
-                return
-        self.hide()
-
-    def show(self) -> None:
-        scale = ctk.ScalingTracker.get_window_scaling(
-            self.mark.winfo_toplevel())
-        self.window = window = tk.Toplevel(self.mark, bg=LINE)
-        window.withdraw()
-        window.overrideredirect(True)
-        window.attributes("-topmost", True)
-        box = ctk.CTkFrame(window, fg_color=PANEL, corner_radius=0)
-        box.pack(padx=1, pady=1)
-        top = ctk.CTkFrame(box, fg_color="transparent")
-        top.pack(fill="x", padx=16, pady=(12, 0))
-        label(top, "Risorse medie d'attacco, ora per ora",
-              font=UI_SECTION).pack(side="left")
-        for mark, name, colour in (("■", "Elisir", ELIXIR_SERIES),
-                                   ("●", "Oro", GOLD_SERIES)):
-            label(top, name, font=UI_SMALL).pack(side="right", padx=(4, 0))
-            label(top, mark, font=UI_SMALL, colour=colour).pack(
-                side="right", padx=(14, 0))
-        words = label(box, self.HINT, font=UI_SMALL, colour=MUTED)
-        words.pack(anchor="w", padx=16, pady=(2, 0))
-
-        def say(hour):
-            words.configure(text=hour_words(hour) if hour else self.HINT,
-                            text_color=INK if hour else MUTED)
-
-        self.charts = []
-        for title, hours in (("Dall'ultimo avvio", medie.last_run()),
-                             ("Tutti i giorni insieme", medie.every_day())):
-            label(box, title, font=UI_BOLD).pack(anchor="w", padx=16,
-                                                 pady=(10, 0))
-            chart = HourChart(box, scale, say)
-            chart.pack(padx=8)
-            chart.draw(hours)
-            self.charts.append(chart)
-        label(box, f"Punto vuoto: meno di {FEW_ATTACKS} attacchi in "
-              "quell'ora, media poco affidabile.", font=UI_SMALL,
-              colour=MUTED).pack(anchor="w", padx=16, pady=(0, 12))
-        window.update_idletasks()
-        # Under the word, or as far up as the screen asks for.
-        width, height = window.winfo_reqwidth(), window.winfo_reqheight()
-        x = self.mark.winfo_rootx()
-        y = self.mark.winfo_rooty() + self.mark.winfo_height() + 4
-        if y + height > window.winfo_screenheight() - 50:
-            # Beside it, so the popup never covers the word it hangs from.
-            x += self.mark.winfo_width() + 8
-            y = max(0, window.winfo_screenheight() - 50 - height)
-        x = min(x, window.winfo_screenwidth() - width - 8)
-        window.geometry(f"+{max(0, x)}+{y}")
-        window.deiconify()
-        self._leave()                   # from here on it watches the mouse
-
-    def hide(self) -> None:
-        if self.window is not None:
-            self.window.destroy()
-            self.window = None
-
-
 class HistoryTable(ctk.CTkFrame):
     """The tally of every day so far, with two totals on top."""
 
@@ -1510,7 +1652,7 @@ class HistoryTable(ctk.CTkFrame):
         self.table.pack(side="left", fill="both", expand=True)
         self.table.tag_configure("total", font=(FACE, 10, "bold"),
                                  foreground=GOLD)
-        self.table.tag_configure("odd", background="#23262c")
+        self.table.tag_configure("odd", background=FIELD)
 
     def refresh(self) -> None:
         rows = history_rows(diario.days())
