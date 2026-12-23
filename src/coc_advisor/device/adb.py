@@ -74,6 +74,9 @@ EXPECTED_SIZE = (1600, 900)
 # ignores every one of them. `input mouse tap` opens the panel on the first
 # try. Cost of learning this the slow way: an afternoon.
 MOUSE = "mouse"
+# How far one gap in a series of taps may be from the usual one: a dragon
+# every 0.12 s becomes one every 0.07 to 0.19 s.
+PAUSE_SPREAD = (0.6, 1.6)
 
 # How many of a recording's final frames to choose the sharpest from.
 SHARPEST_OF_LAST = 12
@@ -367,10 +370,11 @@ class Adb:
         return int(x), int(y)
 
     def taps(self, points, *, pause: float = 0.08, jitter: int = 0) -> list[tuple[int, int]]:
-        """Several taps in one adb call, `pause` seconds apart.
+        """Several taps in one adb call, about `pause` seconds apart.
 
         A line of eight dragons tapped one adb call at a time came out a
-        second apart; the line is meant to land together.
+        second apart; the line is meant to land together. Each gap is drawn
+        on its own (PAUSE_SPREAD), so no two lines have the same rhythm.
         """
         landed, steps = [], []
         for x, y in points:
@@ -384,7 +388,11 @@ class Adb:
             # so "sh -c input mouse tap ...; ..." ran a bare `input` and
             # lost the first tap of every series -- the eighth dragon, the
             # one Earthquake, a Rage (first real E-Drag attack, 16/12).
-            self.shell(f"; sleep {pause:.2f}; ".join(steps))
+            line = steps[0]
+            for step in steps[1:]:
+                gap = pause * random.uniform(*PAUSE_SPREAD)
+                line += f"; sleep {gap:.3f}; {step}"
+            self.shell(line)
         return landed
 
     def swipe(self, x1: int, y1: int, x2: int, y2: int, ms: int = 300) -> None:
