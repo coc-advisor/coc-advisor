@@ -28,6 +28,7 @@ import random
 import time
 
 from .vision import builderbase as bb
+from .vision.battle import find_speed_1x
 from .vision.dialog import system_dialog
 from .vision.window import close_button
 
@@ -184,6 +185,10 @@ POLL = 2.5
 # This is how long the run leaves it alone before looking: long enough for
 # the bar to have visibly dropped, so the same charge is never spent twice.
 ABILITY_REST = 6.0
+# In the last minute of each half the same green "1x" as in the main village
+# comes up, in the same place (24/12). Once it is at 4x the ability charges
+# four times as fast too, so look more often and wait less.
+FAST_POLL, FAST_ABILITY_REST = 0.8, 2.0
 # The bar coming back from empty is the second half starting. One reading
 # is not enough -- cards fade in -- so it has to hold twice in a row.
 REFILL_CONFIRM = 2
@@ -201,8 +206,9 @@ def wait_out(device, kill, *, log=print, limit: float = None) -> str:
     refilled = 0
     quiet_until = 0.0
     abilities = 0
+    fast = False
     while time.time() < deadline:
-        kill.sleep(POLL)
+        kill.sleep(FAST_POLL if fast else POLL)
         frame = device.screenshot()
         if system_dialog(frame) is not None:
             log("   il gioco si e' disconnesso durante la battaglia")
@@ -211,6 +217,11 @@ def wait_out(device, kill, *, log=print, limit: float = None) -> str:
             if abilities:
                 log(f"   abilita' dell'eroe usata {abilities} volte")
             return "fine"
+        speed = find_speed_1x(frame)
+        if speed is not None:
+            device.press(*speed)
+            fast = True
+            log("   ultimo minuto: premo 1x, la battaglia va a 4x")
         if time.time() >= quiet_until and bb.ability_ready(frame):
             # The purple bar is only drawn while the hero is out on the
             # field, so its being full is also the proof that there is a
@@ -218,7 +229,8 @@ def wait_out(device, kill, *, log=print, limit: float = None) -> str:
             # it up.
             device.press(*bb.HERO_CARD)
             abilities += 1
-            quiet_until = time.time() + ABILITY_REST
+            quiet_until = time.time() + (
+                FAST_ABILITY_REST if fast else ABILITY_REST)
             log("   abilita' dell'eroe attivata")
         if bb.cards_in_hand(frame) > 0 and bb.bar_is_up(frame):
             refilled += 1

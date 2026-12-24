@@ -328,7 +328,11 @@ BOAT_MIN_SCORE = 0.70
 
 @lru_cache(maxsize=1)
 def _boat_mark() -> np.ndarray | None:
-    return cv2.imread(str(BOAT_MARK))
+    """Only the badge over the boat. The picture has some shore around it, and
+    another scenery has another shore: 0.67 on 24/12, and no boat ride. The
+    badge alone is 0.80 or more where there is one, under 0.60 elsewhere."""
+    mark = cv2.imread(str(BOAT_MARK))
+    return None if mark is None else mark[18:60, 26:65]
 
 
 BOAT_BACK_MARK = Path(__file__).resolve().parent / "marks" / "barca-ritorno.png"
