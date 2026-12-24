@@ -96,8 +96,9 @@ def pick_far_spot(avoid: str | None = None) -> tuple[str, int, int]:
 
 def _place(device, slot, x: int, y: int, kill) -> None:
     """Select a card, then put it down. Two taps, as the game expects."""
-    device.press(slot.x, slot.y)
-    kill.sleep(SETTLE)
+    if not slot.selected:       # else a tap might put it back down
+        device.press(slot.x, slot.y)
+        kill.sleep(SETTLE)
     device.press(x, y)
 
 
@@ -149,6 +150,14 @@ def deploy(device, kill, *, log=print, corner: str | None = None) -> dict:
         device.hold(x, y, seconds=HOLD_SECONDS)
         kill.sleep(1.0)
         left = _witches(device)
+    if hero is None or hero.selected:
+        # When the first hero has died, the game loads the other one for the
+        # second half: look once more before leaving it in hand.
+        late = bb.hero_in_hand(device.screenshot())
+        if late is not None:
+            log("   c'e' ancora un eroe in mano: lo schiero")
+            _place(device, late, x, y, kill)
+            placed_hero = 1
     sent = len(witches) - len(left)
     if sent <= 0:
         log("   nessuna strega e' scesa in campo")

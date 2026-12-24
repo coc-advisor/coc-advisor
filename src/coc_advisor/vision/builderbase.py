@@ -94,6 +94,7 @@ class Slot:
     y: int
     state: str                # IN_HAND, ON_FIELD or DEAD
     score: float
+    selected: bool = False    # a hero the game has already picked up
 
     @property
     def hero(self) -> bool:
@@ -123,16 +124,32 @@ CARD_DIR = Path(__file__).resolve().parent / "cards_bb"
 # change. Measured with the templates below: 1.00 on the right card in
 # every battle frame, 0.42 at best on anything in a village.
 CARD_MIN_SCORE = 0.75
+# With both heroes ready, the card carries a green swap button until the half
+# begins, over the lower part of the picture: the Copter fell to 0.74 and the
+# second half was played without it (24/12). The level is down there too. So
+# a hero is known by the top of its card: 0.99-1.00 in hand, button or not,
+# and at most 0.87 once it is out on the field and the card has grown.
+HERO_ROWS = 60
+HERO_MIN_SCORE = 0.93
+# When the first hero dies, the second half opens with the other one already
+# picked up: white frame, card 8% bigger, and 0.72 against the plain picture.
+SELECTED_SCALE = 1.08
 SAME_CARD_PX = 60
 
 
 @lru_cache(maxsize=1)
-def _templates() -> tuple[tuple[str, np.ndarray], ...]:
+def _templates() -> tuple[tuple[str, np.ndarray, bool], ...]:
+    """Name, picture to look for, and whether it is the picked-up version."""
     found = []
     for path in sorted(CARD_DIR.glob("*.png")):
         image = cv2.imread(str(path))
         if image is not None:
-            found.append((path.stem, image))
+            if path.stem.startswith("hero_"):
+                image = image[:HERO_ROWS]
+                found.append((path.stem, cv2.resize(
+                    image, None, fx=SELECTED_SCALE, fy=SELECTED_SCALE,
+                    interpolation=cv2.INTER_LINEAR), True))
+            found.append((path.stem, image, False))
     return tuple(found)
 
 
@@ -150,14 +167,16 @@ def read_bar(frame: np.ndarray) -> list[Slot]:
     if band.size == 0:
         return []
     found: list[Slot] = []
-    for name, template in _templates():
+    for name, template, selected in _templates():
         th, tw = template.shape[:2]
         if band.shape[0] < th or band.shape[1] < tw:
             continue
+        hero = name.startswith("hero_")
         scores = cv2.matchTemplate(
             cv2.cvtColor(band, cv2.COLOR_BGR2GRAY),
             cv2.cvtColor(template, cv2.COLOR_BGR2GRAY), cv2.TM_CCOEFF_NORMED)
-        ys, xs = np.nonzero(scores >= CARD_MIN_SCORE)
+        ys, xs = np.nonzero(
+            scores >= (HERO_MIN_SCORE if hero else CARD_MIN_SCORE))
         for y, x in zip(ys, xs):
             centre = int(x) + tw // 2
             if not any(abs(centre - where) <= SLOT_TOLERANCE
@@ -165,7 +184,8 @@ def read_bar(frame: np.ndarray) -> list[Slot]:
                 continue
             found.append(Slot(name=name, x=centre,
                               y=top + int(y) + th // 2,
-                              state=IN_HAND, score=float(scores[y, x])))
+                              state=IN_HAND, score=float(scores[y, x]),
+                              selected=selected))
     # One card wins its slot once: keep the best match per place.
     best: dict[int, Slot] = {}
     for slot in found:
@@ -191,7 +211,8 @@ def read_bar(frame: np.ndarray) -> list[Slot]:
         else:
             state = _stripe_state(frame, key, slot.y)
         out.append(Slot(name=slot.name, x=key, y=slot.y,
-                        state=state, score=slot.score))
+                        state=state, score=slot.score,
+                        selected=slot.selected))
     return sorted(out, key=lambda s: s.x)
 
 

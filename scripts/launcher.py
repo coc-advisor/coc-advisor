@@ -13,7 +13,9 @@ stato/log-<date>.txt, which the "Apri log" button opens.
 """
 from __future__ import annotations
 
+import ctypes
 import json
+import math
 import os
 import queue
 import subprocess
@@ -293,11 +295,99 @@ def line_tag(line: str) -> str | None:
     return None
 
 
+class Words(ctk.CTkLabel):
+    """A label without the canvas customtkinter draws behind it.
+
+    That canvas is for a rounded, coloured background, which no text here
+    has, and Windows repainted all hundred and thirty of them on every
+    scroll and every page: a few frames a second on a slow PC (24/12).
+    """
+
+    def _create_grid(self) -> None:
+        super()._create_grid()
+        self._canvas.grid_forget()
+        # The canvas also held the height.
+        self.grid_rowconfigure(
+            0, minsize=self._apply_widget_scaling(self._desired_height))
+
+    def _set_scaling(self, *args, **kwargs) -> None:
+        super()._set_scaling(*args, **kwargs)
+        self._create_grid()         # another monitor, another height
+
+
+class Box(ctk.CTkFrame):
+    """A see-through frame, only there to hold others: no canvas either."""
+
+    def __init__(self, parent, **options) -> None:
+        super().__init__(parent, fg_color="transparent", **options)
+        self._canvas.place_forget()
+
+
+class Scroller(ctk.CTkScrollableFrame):
+    """The wheel glides instead of jumping.
+
+    customtkinter moves 20 pixels in one go at every notch, which looks like
+    a few frames a second whatever the PC. Here a notch sets where to arrive
+    and the page gets there over a moment. It goes by the clock, not by
+    steps: a slow PC draws fewer of them and arrives at the same time.
+    """
+
+    NOTCH, GLIDE = 90, 0.06      # pixels; seconds to cover two thirds of it
+
+    def __init__(self, parent, **options) -> None:
+        super().__init__(parent, **options)
+        self._goal, self._moving, self._last = 0.0, None, 0.0
+
+    def _height(self) -> float:
+        box = self._parent_canvas.bbox("all")
+        return float(box[3] - box[1]) if box else 1.0
+
+    def _mouse_wheel_all(self, event) -> None:
+        if not self._check_if_valid_scroll(event.widget):
+            return
+        top, bottom = self._parent_canvas.yview()
+        if (top, bottom) == (0.0, 1.0):
+            return
+        tall = self._height()
+        here = top * tall
+        if self._moving is None:
+            self._goal, self._last = here, time.perf_counter()
+        step = event.delta / 120 * self.NOTCH * self._get_widget_scaling()
+        self._goal = min(max(0.0, self._goal - step),
+                         (1.0 - bottom + top) * tall)
+        if self._moving is None:
+            self._glide()
+
+    def _glide(self) -> None:
+        now = time.perf_counter()
+        share = 1 - math.exp(-max(0.012, now - self._last) / self.GLIDE)
+        self._last = now
+        tall = self._height()
+        here = self._parent_canvas.yview()[0] * tall
+        left = self._goal - here
+        if abs(left) < 2:
+            self._parent_canvas.yview_moveto(self._goal / tall)
+            self._moving = None
+            return
+        move = left * share
+        if abs(move) < 1:
+            move = math.copysign(1, left)
+        self._parent_canvas.yview_moveto((here + move) / tall)
+        self._moving = self.after(12, self._glide)
+
+
+def write(widget, **options) -> None:
+    """`configure`, but only for what is different: the rest is a repaint."""
+    new = {k: v for k, v in options.items() if widget.cget(k) != v}
+    if new:
+        widget.configure(**new)
+
+
 def label(parent, text: str = "", *, font=UI, colour=INK, wrap: int = 0,
           **kw) -> ctk.CTkLabel:
-    return ctk.CTkLabel(parent, text=text, font=font, text_color=colour,
-                        fg_color="transparent", justify="left", anchor="w",
-                        wraplength=wrap, height=kw.pop("height", 20), **kw)
+    return Words(parent, text=text, font=font, text_color=colour,
+                 fg_color="transparent", justify="left", anchor="w",
+                 wraplength=wrap, height=kw.pop("height", 20), **kw)
 
 
 def link(parent, text: str, command) -> ctk.CTkButton:
@@ -584,7 +674,7 @@ class Launcher:
         self.main.pack(side="left", fill="both", expand=True,
                        padx=(28, 16), pady=(20, 16))
 
-        brand = ctk.CTkFrame(side, fg_color="transparent")
+        brand = Box(side)
         brand.pack(anchor="w", padx=18, pady=(20, 18))
         for text, colour in (("COC", INK), (" ADVISOR", GOLD)):
             label(brand, text, font=UI_BRAND, colour=colour,
@@ -604,14 +694,17 @@ class Launcher:
                             (SETTINGS, self._build_settings)):
             page = ctk.CTkFrame(self.main, fg_color=BG, corner_radius=0)
             self.pages[name] = page
+            # All of them stay in place, one on top of the other: showing a
+            # page is only raising it. Taking one away and putting the next
+            # in had every widget laid out again, 125 ms against 50.
+            page.place(relx=0, rely=0, relwidth=1, relheight=1)
             build(page)
         self._show_page(DASHBOARD)
 
     def _show_page(self, name: str) -> None:
         self.page = name
-        for page in self.pages.values():
-            page.pack_forget()
-        self.pages[name].pack(fill="both", expand=True)
+        self.pages[name].lift()
+        self.root.focus_set()        # not on a field that is now covered
         for other, item in self.nav.items():
             item.choose(other == name)
         if name == HOME:
@@ -619,9 +712,9 @@ class Launcher:
 
     def _heading(self, page, name: str, subtitle: str = ""):
         """The big title of a page; what comes back has room on its right."""
-        top = ctk.CTkFrame(page, fg_color="transparent")
+        top = Box(page)
         top.pack(fill="x", padx=(0, 12), pady=(0, 14))
-        words = ctk.CTkFrame(top, fg_color="transparent")
+        words = Box(top)
         words.pack(side="left")
         label(words, name.upper(), font=UI_PAGE, height=38).pack(anchor="w")
         self.subtitles[name] = label(words, subtitle, colour=MUTED)
@@ -629,7 +722,7 @@ class Launcher:
         return top
 
     def _scrolling(self, page):
-        body = ctk.CTkScrollableFrame(
+        body = Scroller(
             page, fg_color=BG, corner_radius=0, scrollbar_button_color=LINE,
             scrollbar_button_hover_color=MUTED)
         body.pack(fill="both", expand=True)
@@ -640,7 +733,7 @@ class Launcher:
         card = ctk.CTkFrame(parent, fg_color=PANEL, corner_radius=12,
                             border_width=1, border_color=LINE)
         card.pack(fill="x", padx=(0, 8), pady=(0, 14))
-        inside = ctk.CTkFrame(card, fg_color="transparent")
+        inside = Box(card)
         inside.pack(fill="both", expand=True, padx=20, pady=16)
         if title:
             label(inside, title, font=UI_SECTION).pack(anchor="w")
@@ -651,7 +744,7 @@ class Launcher:
 
     def _tiles(self, parent, tiles, columns: int) -> None:
         """A grid of numbers. `self.tiles` keeps their labels, by key."""
-        grid = ctk.CTkFrame(parent, fg_color="transparent")
+        grid = Box(parent)
         grid.pack(fill="x", padx=(0, 8), pady=(0, 14))
         for column in range(columns):
             grid.grid_columnconfigure(column, weight=1, uniform="tile")
@@ -665,7 +758,7 @@ class Launcher:
 
     def _top_row(self, parent) -> None:
         """The dashboard's numbers: one row, the play time larger."""
-        grid = ctk.CTkFrame(parent, fg_color="transparent")
+        grid = Box(parent)
         grid.pack(fill="x", padx=(0, 8))
         last = len(DASHBOARD_TILES) - 1
         for column, tile in enumerate(DASHBOARD_TILES):
@@ -682,7 +775,7 @@ class Launcher:
               under: str = "", *, number=UI_NUMBER, title=UI_TILE, pad: int = 12):
         tile = ctk.CTkFrame(grid, fg_color=FIELD, corner_radius=12,
                             border_width=1, border_color=LINE)
-        top = ctk.CTkFrame(tile, fg_color="transparent")
+        top = Box(tile)
         top.pack(anchor="w", padx=pad + 2, pady=(pad, 0))
         label(top, icon, font=ICONS_SMALL, colour=colour).pack(
             side="left", padx=(0, 7))
@@ -721,7 +814,7 @@ class Launcher:
         Not among `switches`, which come back on when the bot stops, and not
         remembered: nothing reads it.
         """
-        row = ctk.CTkFrame(parent, fg_color="transparent")
+        row = Box(parent)
         row.pack(fill="x", pady=(10, 0))
         switch = ctk.CTkSwitch(row, text=text, font=UI_BOLD,
                                text_color=INK, text_color_disabled=MUTED,
@@ -763,7 +856,7 @@ class Launcher:
 
     def _build_averages(self, parent) -> None:
         card = self._card(parent, "Risorse medie d'attacco")
-        table = ctk.CTkFrame(card, fg_color="transparent")
+        table = Box(card)
         table.pack(fill="x", pady=(8, 0))
         heads = [text for _key, text, _colour in AVERAGES] + ["Attacchi"]
         for column, text in enumerate(heads, start=1):
@@ -783,7 +876,7 @@ class Launcher:
 
     def _build_charts(self, parent) -> None:
         card = self._card(parent)
-        top = ctk.CTkFrame(card, fg_color="transparent")
+        top = Box(card)
         top.pack(fill="x")
         label(top, "Risorse medie d'attacco, ora per ora", font=UI_SECTION).pack(side="left")
         for mark, name, colour in (("■", "Elisir", ELIXIR_SERIES),
@@ -823,7 +916,7 @@ class Launcher:
             "principale.")
         self._switch(builder, "Attacca", self.builder_attack_on)
         self._strategies(builder, BUILDER_STRATEGIES, self.builder_strategy)
-        self.farm_box = ctk.CTkFrame(builder, fg_color="transparent")
+        self.farm_box = Box(builder)
         self._number(self.farm_box, "Quanti giri fare",
                              self.farm_rounds, step=1, low=1, high=100,
                              width=44, unit="giri")
@@ -849,7 +942,7 @@ class Launcher:
         for strategy in strategies:
             row = ctk.CTkFrame(parent, fg_color=FIELD, corner_radius=8)
             row.pack(fill="x", pady=(10, 0))
-            words = ctk.CTkFrame(row, fg_color="transparent")
+            words = Box(row)
             words.pack(side="left", padx=14, pady=10)
             radio = ctk.CTkRadioButton(
                 words, text=strategy.name, value=strategy.key, variable=var,
@@ -912,12 +1005,12 @@ class Launcher:
 
     def _number(self, parent, title: str, var, note: str = "",
                 **options) -> NumberField:
-        row = ctk.CTkFrame(parent, fg_color="transparent")
+        row = Box(parent)
         row.pack(fill="x", pady=(12, 0))
         field = NumberField(row, var, **options)
         field.pack(side="right", padx=(16, 0))
         self.fields.append(field)
-        words = ctk.CTkFrame(row, fg_color="transparent")
+        words = Box(row)
         words.pack(side="left")
         label(words, title, font=UI_BOLD).pack(anchor="w")
         if note:
@@ -993,7 +1086,7 @@ class Launcher:
     # -- bottom left: in reach from every page ----------------------------
 
     def _build_controls(self, parent) -> None:
-        controls = ctk.CTkFrame(parent, fg_color="transparent")
+        controls = Box(parent)
         controls.pack(side="bottom", fill="x", padx=16, pady=(4, 16))
 
         label(controls, "Dove attacca", font=UI_SMALL, colour=MUTED).pack(
@@ -1014,12 +1107,10 @@ class Launcher:
         self._switch(controls, "Spegnimento automatico", self.timer_on,
                      command=self._show_timer)
         # Only there when the timer is on: it is for the odd occasion.
-        self.timer_more = ctk.CTkFrame(controls, fg_color="transparent",
-                                       height=1)
+        self.timer_more = Box(controls, height=1)
         self.timer_more.pack(fill="x")
-        self.timer_details = ctk.CTkFrame(self.timer_more,
-                                          fg_color="transparent")
-        row = ctk.CTkFrame(self.timer_details, fg_color="transparent")
+        self.timer_details = Box(self.timer_more)
+        row = Box(self.timer_details)
         row.pack(fill="x", pady=(6, 0))
         for var, high, step, unit in ((self.timer_hours, 48, 1, "ore"),
                                       (self.timer_mins, 59, 5, "min")):
@@ -1041,7 +1132,7 @@ class Launcher:
             hover_color=GOLD_HOVER, text_color=ON_GOLD,
             text_color_disabled="#ffffff")
         self.start_button.pack(fill="x", pady=(14, 0))
-        buttons = ctk.CTkFrame(controls, fg_color="transparent")
+        buttons = Box(controls)
         buttons.pack(fill="x", pady=(8, 0))
         look = dict(height=38, width=100, font=UI_BOLD, corner_radius=10,
                     fg_color=SIDE, border_width=1, border_color=LINE,
@@ -1094,7 +1185,7 @@ class Launcher:
         self.countdown.pack(anchor="w", pady=(8, 0))
 
     def _build_log(self, parent) -> None:
-        self.log_top = top = ctk.CTkFrame(parent, fg_color="transparent")
+        self.log_top = top = Box(parent)
         self.log_open = True
         self.log_arrow = ctk.CTkButton(
             top, text="", command=self._toggle_log, font=UI_SECTION,
@@ -1438,15 +1529,14 @@ class Launcher:
     def _refresh_tally(self) -> None:
         today = diario.today()
         for key, number in self.tiles:
-            number.configure(text=shown(today, key))
-        self.footnote.configure(text="   ·   ".join(
+            write(number, text=shown(today, key))
+        write(self.footnote, text="   ·   ".join(
             f"{shown(today, key)} {text}" for key, text in FOOTNOTE))
         for when, counts in ((TODAY, today), (EVER, ever())):
             for key, *_ in AVERAGES:
-                self.averages[when, key].configure(
-                    text=per_attack(counts, key))
-            self.averages[when, ATTACCHI_CASA].configure(
-                text=shown(counts, ATTACCHI_CASA))
+                write(self.averages[when, key], text=per_attack(counts, key))
+            write(self.averages[when, ATTACCHI_CASA],
+                  text=shown(counts, ATTACCHI_CASA))
         if self.history_open:
             self.history.refresh()
         if self.page == HOME:
@@ -1470,9 +1560,9 @@ class Launcher:
         session = diario.per_hour(self.session_walls, self.session_seconds)
         rate = session or diario.per_hour(walls, seconds)
         for number, note in self.rates:
-            number.configure(text=rate or "—")
-            note.configure(
-                text="dall'ultimo avvio" if session else
+            write(number, text=rate or "—")
+            write(
+                note, text="dall'ultimo avvio" if session else
                 "media di oggi" if rate else "dopo 20 min di gioco")
 
     def _on_close(self) -> None:
@@ -1742,7 +1832,22 @@ class HistoryTable(ctk.CTkFrame):
         self.shown = rows
 
 
+def ahead_of_the_emulator() -> None:
+    """Let the window go first when MEmu has the processor busy.
+
+    It needs very little, but it needs it now. The bot started from here
+    keeps the normal priority: Windows does not hand this one down.
+    """
+    if sys.platform != "win32":
+        return
+    kernel = ctypes.windll.kernel32
+    kernel.GetCurrentProcess.restype = ctypes.c_void_p
+    kernel.SetPriorityClass(ctypes.c_void_p(kernel.GetCurrentProcess()),
+                            0x8000)             # ABOVE_NORMAL
+
+
 def main() -> int:
+    ahead_of_the_emulator()
     diario.recover_builder_attacks()
     ctk.set_appearance_mode("dark")
     root = ctk.CTk()
