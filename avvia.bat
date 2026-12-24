@@ -5,6 +5,7 @@ title coc-advisor
 
 if exist ".venv\Scripts\pythonw.exe" goto :librerie
 
+:prima
 echo.
 echo   coc-advisor - prima installazione
 echo   ---------------------------------
@@ -37,6 +38,9 @@ rem Una versione nuova puo' volere librerie in piu': le installa solo quando
 rem l'elenco e' cambiato.
 :librerie
 fc /b requirements.txt ".venv\librerie-installate.txt" >nul 2>&1 && goto :run
+rem Se la prima installazione e' stata interrotta la cartella .venv c'e' ma
+rem e' a meta', e pip non parte: si butta via e si rifa' da capo.
+".venv\Scripts\python.exe" -m pip --version >nul 2>&1 || goto :rifai
 echo.
 echo   Aggiorno le librerie, un minuto ...
 ".venv\Scripts\python.exe" -m pip install -r requirements.txt --quiet || goto :nolib
@@ -46,6 +50,18 @@ copy /y requirements.txt ".venv\librerie-installate.txt" >nul
 if /i "%~1"=="--solo-installa" exit /b 0
 start "" ".venv\Scripts\pythonw.exe" "scripts\launcher.py"
 exit /b 0
+
+:rifai
+echo.
+echo   L'installazione di prima e' rimasta a meta': la rifaccio da capo.
+rmdir /s /q ".venv" 2>nul
+if not exist ".venv" goto :prima
+echo.
+echo   Non riesco a togliere la cartella .venv: chiudi il bot, se e' aperto,
+echo   oppure riavvia il PC, e rifai doppio clic.
+echo.
+pause
+exit /b 1
 
 :nopython
 echo   Non trovo Python 3.11 o piu' recente su questo PC.

@@ -36,7 +36,7 @@ from coc_advisor import (battlectl, bbattack, diario, edrag, panelctl, sveglia,
                          upgrade, wallctl, watchdog)
 from coc_advisor.vision import builderbase as bb
 from coc_advisor.device import memu
-from coc_advisor.device.adb import Adb, AdbError
+from coc_advisor.device.adb import Adb, AdbError, NoPicture
 from coc_advisor.device.emulator import COC_PACKAGE, EmulatorDevice
 from coc_advisor.safety import Aborted, KillSwitch
 from coc_advisor.vision.battle import (find_return_home, find_speed_1x,
@@ -432,6 +432,23 @@ def take_break(adb, device, bank, kill, *, with_emulator: bool = True) -> None:
             after=lambda: ensure_home_village(device, adb, kill)):
         log("   il villaggio non e' tornato: ci pensa il cane da guardia "
             "al prossimo giro")
+
+
+def restart_emulator(adb, device, bank, kill) -> None:
+    """No photo comes out any more: close MEmu, open it again, and the game.
+
+    Whatever goes wrong here is left to the next round, which counts it.
+    """
+    log("   non vedo piu' lo schermo: riavvio MEmu")
+    try:
+        if not memu.restart(adb, log=log):
+            return
+        device.connect()
+        watchdog.restart_game(
+            adb, device, bank, log=log,
+            after=lambda: ensure_home_village(device, adb, kill))
+    except AdbError as exc:
+        log(f"   dopo il riavvio di MEmu: {exc}")
 
 
 def open_game(adb, device, bank) -> bool:
@@ -885,27 +902,28 @@ def main() -> int:
                     return 0
                 turn += 1
                 log(f"--- giro {turn} ---")
-                if straight_on and not paused:
-                    pass            # seen a moment ago: no photos to spare
-                elif args.attacca_costruttore:
-                    # The watchdog knows the main village and would walk us
-                    # out of this one looking for it. So after a long pause
-                    # the disconnected game is restarted here.
-                    if system_dialog(device.screenshot()) is not None:
-                        # Knows how long to leave another device alone.
-                        watchdog.rescue(device, adb, bank, log=log, kill=kill)
-                    elif paused >= IDLE_DISCONNECT:
-                        watchdog.restart_game(adb, device, bank, log=log)
-                    open_game(adb, device, bank)
-                    if not reach_builder_base(device, kill):
-                        log("non riesco a tornare alla Base del Costruttore: "
-                            "mi fermo.")
-                        return 12
-                elif not rescue_home(device, adb, bank, kill):
-                    log("non riesco a tornare al villaggio: mi fermo.")
-                    return 12
-                straight_on = farmed = False
+                farmed = False
                 try:
+                    if straight_on and not paused:
+                        pass            # seen a moment ago: no photos to spare
+                    elif args.attacca_costruttore:
+                        # The watchdog knows the main village and would walk us
+                        # out of this one looking for it. So after a long pause
+                        # the disconnected game is restarted here.
+                        if system_dialog(device.screenshot()) is not None:
+                            # Knows how long to leave another device alone.
+                            watchdog.rescue(device, adb, bank, log=log, kill=kill)
+                        elif paused >= IDLE_DISCONNECT:
+                            watchdog.restart_game(adb, device, bank, log=log)
+                        open_game(adb, device, bank)
+                        if not reach_builder_base(device, kill):
+                            log("non riesco a tornare alla Base del Costruttore: "
+                                "mi fermo.")
+                            return 12
+                    elif not rescue_home(device, adb, bank, kill):
+                        log("non riesco a tornare al villaggio: mi fermo.")
+                        return 12
+                    straight_on = False
                     with frames_checked(device, stop_at_dialog):
                         before_work = work_done()
                         if args.muri:
@@ -944,9 +962,12 @@ def main() -> int:
                         f"{type(exc).__name__}: {exc}")
                     for line in traceback.format_exc().rstrip().splitlines()[-6:]:
                         log(f"      {line}")
+                    straight_on = farmed = False
                     if errors >= MAX_ERRORS:
                         log("troppi errori di fila: mi fermo.")
                         return 13
+                    if isinstance(exc, NoPicture) and not args.niente_memu:
+                        restart_emulator(adb, device, bank, kill)
                 clock.tick()
                 for label, value in diario.describe_today():
                     if value != "0":
@@ -992,4 +1013,11 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    try:
+        sys.exit(main())
+    except Exception:                                    # noqa: BLE001
+        # The window shows it, the log would not: on 24/12 it just ended.
+        for row in traceback.format_exc().rstrip().splitlines():
+            log(f"   {row}")
+        log("il bot si e' chiuso per l'errore qui sopra.")
+        sys.exit(1)

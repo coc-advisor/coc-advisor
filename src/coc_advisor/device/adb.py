@@ -103,6 +103,10 @@ class AdbError(RuntimeError):
     """ADB is missing, unreachable, or answered with something unusable."""
 
 
+class NoPicture(AdbError):
+    """ADB answers, but no photo of the screen comes out of it."""
+
+
 def find_adb() -> Path:
     """Locate adb.exe: the settings win, then MEmu's own, then the PATH."""
     override = _setting("adb")
@@ -123,6 +127,9 @@ def find_adb() -> Path:
 
 
 SCREENSHOT_TRIES = 3
+# Plain photos to try when the recording comes back empty. Measured on 24/12:
+# more than half of them are blank white, never more than eight in a row.
+SCREENCAP_TRIES = 8
 
 # adb.exe is a console program. Started from a process with no console --
 # the runner, when the launcher runs it under pythonw -- each call opened a
@@ -289,6 +296,10 @@ class Adb:
         Which route works is a property of the session, not of the moment, so
         once the recording is needed it stays in use and the blank screencap
         is not paid for again.
+
+        Unless the recording is the one that fails: it only holds the frames
+        that changed, so on a screen standing still it is empty. On 24/12
+        that ended the run, with plain photos coming out one in two.
         """
         if not self._use_recording:
             frame = self._screencap()
@@ -296,8 +307,14 @@ class Adb:
                 return frame
             self._use_recording = True
         frame = self._recorded_frame()
+        for _try in range(SCREENCAP_TRIES):
+            if frame is not None:
+                break
+            frame = self._screencap()
+            if frame is not None and _looks_blank(frame):
+                frame = None
         if frame is None:
-            raise AdbError(
+            raise NoPicture(
                 "nessuna cattura utilizzabile: screencap restituisce una "
                 "schermata vuota e la registrazione non e' riuscita"
             )
