@@ -29,6 +29,7 @@ import time
 
 from .vision import builderbase as bb
 from .vision.dialog import system_dialog
+from .vision.window import close_button
 
 # The four corners of the deployable ring, in a 1600x900 frame, measured on
 # real attacks: a tap here lands outside the base's red line and the troop
@@ -257,6 +258,13 @@ def _tap_green_middle(device, frame, kill, *, log=print) -> bool:
     Covers the star bonus window, which opens over the village after an
     attack and swallows the taps meant for Battle.
     """
+    cross = close_button(frame)
+    if cross is not None:
+        # Its green button may spend gems. The X never does.
+        log("   finestra aperta: la chiudo con la X")
+        device.press(*cross)
+        kill.sleep(2.0)
+        return True
     where = bb.result_screen(frame)
     if where is None:
         return False
@@ -266,7 +274,8 @@ def _tap_green_middle(device, frame, kill, *, log=print) -> bool:
     return True
 
 
-def go_home(device, kill, *, log=print, limit: float = HOME_WAIT) -> bool:
+def go_home(device, kill, *, log=print, limit: float = HOME_WAIT,
+            again: float = 2.0) -> bool:
     """From wherever the attack ended, back to the Builder Base."""
     deadline = time.time() + limit
     while time.time() < deadline:
@@ -275,18 +284,24 @@ def go_home(device, kill, *, log=print, limit: float = HOME_WAIT) -> bool:
             return True
         if _tap_green_middle(device, frame, kill, log=log):
             continue
-        kill.sleep(2.0)
+        kill.sleep(again)
     log("   non sono tornato al villaggio del costruttore")
     return False
 
 
-def _find_opponent(device, kill, *, log=print) -> bool:
-    """From the Builder Base to the attack screen. False if it never came."""
-    frame = device.screenshot()
-    if bb.which_village(frame) != bb.BUILDER:
-        _tap_green_middle(device, frame, kill, log=log)
-        if not go_home(device, kill, log=log):
-            return False
+def _find_opponent(device, kill, *, log=print, at_home: bool = False,
+                   again: float = 3.0):
+    """From the Builder Base to the attack screen: its photo, or None.
+
+    `at_home` is for whoever has just seen the village: a photo takes two
+    and a half seconds here, and the same question need not be asked twice.
+    """
+    if not at_home:
+        frame = device.screenshot()
+        if bb.which_village(frame) != bb.BUILDER:
+            _tap_green_middle(device, frame, kill, log=log)
+            if not go_home(device, kill, log=log):
+                return None
 
     log("   cerco un avversario nella Base del Costruttore")
     device.press(*BATTLE_BUTTON)
@@ -294,18 +309,20 @@ def _find_opponent(device, kill, *, log=print) -> bool:
     device.press(*FIND_NOW)
 
     deadline = time.time() + FIND_WAIT
+    kill.sleep(3.0)
     while time.time() < deadline:
-        kill.sleep(3.0)
-        if bb.bar_is_up(device.screenshot()):
-            return True
+        frame = device.screenshot()
+        if bb.bar_is_up(frame):
+            return frame
+        kill.sleep(again)
     log("   la schermata d'attacco non e' comparsa: non premo altro")
     go_home(device, kill, log=log)
-    return False
+    return None
 
 
 def one_round(device, kill, *, log=print, save=None) -> dict | None:
     """Battle -> Find Now -> attack -> Return Home. None if it never started."""
-    if not _find_opponent(device, kill, log=log):
+    if _find_opponent(device, kill, log=log) is None:
         return None
 
     done = run(device, kill, log=log, save=save)
@@ -331,6 +348,10 @@ SURRENDER = (114, 626)          # red, bottom left, once the battle is on
 SURRENDER_OK = (974, 579)       # green, in the "Surrender?" window
 CARD_THEN_SURRENDER = (0.5, 1.5)
 ASK_WAIT = (0.8, 1.6)           # the window slides in
+# This one is meant to be fast (user, 24/12). A photo shows the screen more
+# than a second after it is asked for, so the waits before one can be short.
+FARM_LOOK = (0.3, 0.6)          # between one look and the next
+FARM_LEAVE = (1.3, 1.8)         # after Return Home, before the first look
 FARM_SPREAD = 55                # how far from a corner the card may land
 SURRENDER_TRIES = 3
 
@@ -351,28 +372,40 @@ def farm_spot() -> tuple[int, int]:
             return x, y
 
 
-def surrender(device, kill, *, log=print, save=None) -> bool:
-    """Surrender, Okay, and wait for the result. True once it is showing."""
+def surrender(device, kill, *, log=print, save=None):
+    """Surrender, Okay, wait for the result: its green button, or None."""
     for attempt in range(SURRENDER_TRIES):
         _press_near(device, SURRENDER, 55, 14)
         kill.sleep(random.uniform(*ASK_WAIT))
         if save:
             save(device.screenshot(), f"bb-resa-{attempt + 1}")
         _press_near(device, SURRENDER_OK, 80, 25)
-        for _look in range(4):
-            kill.sleep(random.uniform(1.2, 2.0))
-            if bb.result_screen(device.screenshot()) is not None:
-                return True
+        for _look in range(5):
+            kill.sleep(random.uniform(*FARM_LOOK))
+            where = bb.result_screen(device.screenshot())
+            if where is not None:
+                return where
         log("   la resa non e' passata: riprovo")
-    return False
+    return None
 
 
-def farm_round(device, kill, *, log=print, save=None) -> dict | None:
-    """One attack given up on purpose. None if it never started."""
-    if not _find_opponent(device, kill, log=log):
+def farm_round(device, kill, *, log=print, save=None,
+               at_home: bool = False) -> dict | None:
+    """One attack given up on purpose. None if it never started.
+
+    "casa" in the answer says the village was seen again at the end.
+    """
+    frame = _find_opponent(device, kill, log=log, at_home=at_home,
+                           again=FARM_LOOK[1])
+    if frame is None:
         return None
-    cards = [c for c in bb.read_bar(device.screenshot())
-             if c.hero or c.state == bb.IN_HAND]
+
+    def in_hand(photo):
+        return [c for c in bb.read_bar(photo)
+                if c.hero or c.state == bb.IN_HAND]
+
+    # The cards fade in: a second photo only if the first shows none.
+    cards = in_hand(frame) or in_hand(device.screenshot())
     if not cards:
         log("   nessuna carta da schierare")
         go_home(device, kill, log=log)
@@ -382,18 +415,19 @@ def farm_round(device, kill, *, log=print, save=None) -> dict | None:
     wait = random.uniform(*CARD_THEN_SURRENDER)
     log(f"   una carta in ({x},{y}), mi arrendo dopo {wait:.1f}s")
     kill.sleep(wait)
-    given_up = surrender(device, kill, log=log, save=save)
+    where = surrender(device, kill, log=log, save=save)
+    given_up = where is not None
     if not given_up:
         log("   non riesco ad arrendermi: aspetto la fine della battaglia")
         wait_out(device, kill, log=log)
-    where = bb.result_screen(device.screenshot())
+        where = bb.result_screen(device.screenshot())
     if save:
         save(device.screenshot(), "bb-resa-esito")
     if where is not None:
         device.press(*where)
-        kill.sleep(random.uniform(2.5, 3.5))
-    go_home(device, kill, log=log)
-    return {"resa": given_up}
+        kill.sleep(random.uniform(*FARM_LEAVE))
+    home = go_home(device, kill, log=log, again=FARM_LOOK[1])
+    return {"resa": given_up, "casa": home}
 
 
 CART_EVERY = 3                  # rounds; the cart fills up in five or six

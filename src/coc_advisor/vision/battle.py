@@ -21,6 +21,7 @@ import numpy as np
 
 from .digits import GOLD_ON_SCENE, LOOT_WHITES, DigitBank
 from .resources import UNKNOWN, find_orbs
+from .window import close_button
 
 # The loot panel, as fractions of the frame: it sits under the enemy's name.
 LOOT_BOX = (0.0, 0.085, 0.19, 0.30)        # left, top, right, bottom
@@ -329,7 +330,12 @@ HOME_MIN_ASPECT = 1.6
 
 
 def find_return_home(frame: np.ndarray) -> tuple[int, int] | None:
-    """Centre of the green "Return Home" button, if the screen is showing it."""
+    """Centre of the green "Return Home" button, if the screen is showing it.
+
+    Never on a window with a red X: green there can be a purchase.
+    """
+    if close_button(frame) is not None:
+        return None
     height, width = frame.shape[:2]
     left, top = int(width * HOME_BAND[0]), int(height * HOME_BAND[1])
     right, bottom = int(width * HOME_BAND[2]), int(height * HOME_BAND[3])

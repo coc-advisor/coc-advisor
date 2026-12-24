@@ -101,6 +101,27 @@ def money(value) -> str:
     return f"{value:,}".replace(",", " ") if value is not None else "?"
 
 
+_gems: int | None = None
+
+
+def note_gems(balances) -> None:
+    """Write the gems down at every reading, and say so loudly if they fell.
+
+    The bot never means to spend one. On 23/12 it did, 500 of them, and it
+    took the old captures to find out when.
+    """
+    global _gems
+    now = (balances or {}).get("gems")
+    if now is None:
+        return
+    if _gems is not None and now < _gems:
+        log(f"   ATTENZIONE: gemme calate, {money(_gems)} -> {money(now)} "
+            f"({now - _gems:+}). Il bot non dovrebbe mai spenderne.")
+    elif now != _gems:
+        log(f"   gemme: {money(now)}")
+    _gems = now
+
+
 # -- the checks -----------------------------------------------------------
 
 def report(name: str, good: bool, detail: str = "") -> bool:
@@ -168,7 +189,8 @@ def checks(adb, device, bank, *, restart: bool) -> bool:
     legible = [n for n in ("gold", "elixir") if balances.get(n) is not None]
     ok &= report("lettura delle risorse", len(legible) == 2,
                  "  ".join(f"{n}={money(balances.get(n))}"
-                           for n in ("gold", "elixir", "dark_elixir")))
+                           for n in ("gold", "elixir", "dark_elixir", "gems")))
+    note_gems(balances)
 
     builders = read_builders(frame, bank)
     ok &= report("lettura dei costruttori", builders is not None,
@@ -244,6 +266,7 @@ def one_wall_round(device, adb, bank, kill, args, save) -> None:
         if rescue_home(device, adb, bank, kill):
             diario.add(diario.RECUPERI)
         return
+    note_gems(balances)
     pay = wallctl.choose_resource(balances, floor=args.min_storage)
     if pay is None:
         log(f"   muri saltati per scelta: oro {money(balances.get('gold'))} "
@@ -581,30 +604,34 @@ def rescue_home(device, adb, bank, kill) -> bool:
             after=lambda: ensure_home_village(device, adb, kill))
 
 
-def one_builder_round(device, adb, bank, kill, args, save) -> None:
-    """One attack in the Builder Base: the user's corner-and-witches plan."""
+def one_builder_round(device, adb, bank, kill, args, save) -> bool:
+    """One attack in the Builder Base. True if the elixir farm did one and
+    the village was seen again after it: the next can start at once."""
     if not args.yes:
         log("   attacco al secondo villaggio saltato: prova a vuoto (serve --yes)")
-        return
+        return False
+    if getattr(args, "strategia_costruttore", "streghe") == "elisir":
+        # main() has just seen the Builder Base, no need to ask again.
+        done = bbattack.farm_round(device, kill, log=log, at_home=True,
+                                   save=save if args.foto else None)
+        if done is None:
+            return False
+        diario.add(diario.ATTACCHI)
+        diario.add(diario.ATTACCHI_COSTRUTTORE)
+        log("   attacco chiuso con la resa" if done["resa"]
+            else "   attacco finito senza resa")
+        return done["casa"]
     if not reach_builder_base(device, kill):
         log("   non sono riuscito a raggiungere la Base del Costruttore")
-        return
-    if getattr(args, "strategia_costruttore", "streghe") == "elisir":
-        done = bbattack.farm_round(device, kill, log=log,
-                                   save=save if args.foto else None)
-        if done is not None:
-            diario.add(diario.ATTACCHI)
-            diario.add(diario.ATTACCHI_COSTRUTTORE)
-            log("   attacco chiuso con la resa" if done["resa"]
-                else "   attacco finito senza resa")
-        return
+        return False
     done = bbattack.one_round(device, kill, log=log, save=save if args.foto else None)
     if done is None:
-        return
+        return False
     diario.add(diario.ATTACCHI)
     diario.add(diario.ATTACCHI_COSTRUTTORE)
     log(f"   attacco finito: {done['streghe']} streghe e {done['eroe']} eroi "
         f"in {done['meta']} meta'")
+    return False
 
 
 def one_attack_round(device, adb, bank, kill, args, save) -> None:
@@ -613,6 +640,7 @@ def one_attack_round(device, adb, bank, kill, args, save) -> None:
         if rescue_home(device, adb, bank, kill):
             diario.add(diario.RECUPERI)
         return
+    note_gems(before)
     if not args.yes:
         log("   attacco saltato: prova a vuoto (serve --yes)")
         return
@@ -680,6 +708,10 @@ def one_attack_round(device, adb, bank, kill, args, save) -> None:
                 log(f"   {name}: {money(was)} -> {money(now)} ({now - was:+})")
                 if now > was:
                     diario.add(counter, now - was)
+        log(f"   elisir nero: {money(before.get('dark_elixir'))} -> "
+            f"{money(after.get('dark_elixir'))}   "
+            f"gemme: {money(before.get('gems'))} -> {money(after.get('gems'))}")
+        note_gems(after)
 
 
 def wait_for_the_end(device, kill, args, save) -> None:
@@ -840,6 +872,7 @@ def main() -> int:
     turn = 0
     errors = 0
     idle = 0
+    straight_on = False         # farming, and the last round ended at home
     clock = args.clock = diario.WorkClock()
     with KillSwitch(hold_seconds=ESC_HOLD) as kill:
         try:
@@ -852,7 +885,9 @@ def main() -> int:
                     return 0
                 turn += 1
                 log(f"--- giro {turn} ---")
-                if args.attacca_costruttore:
+                if straight_on and not paused:
+                    pass            # seen a moment ago: no photos to spare
+                elif args.attacca_costruttore:
                     # The watchdog knows the main village and would walk us
                     # out of this one looking for it. So after a long pause
                     # the disconnected game is restarted here.
@@ -869,6 +904,7 @@ def main() -> int:
                 elif not rescue_home(device, adb, bank, kill):
                     log("non riesco a tornare al villaggio: mi fermo.")
                     return 12
+                straight_on = farmed = False
                 try:
                     with frames_checked(device, stop_at_dialog):
                         before_work = work_done()
@@ -880,8 +916,10 @@ def main() -> int:
                         if args.attacca and not time_is_up(args.stop_at):
                             one_attack_round(device, adb, bank, kill, args, save)
                         if args.attacca_costruttore:
-                            one_builder_round(device, adb, bank, kill, args, save)
+                            farmed = straight_on = one_builder_round(
+                                device, adb, bank, kill, args, save)
                             if turn % bbattack.CART_EVERY == 0:
+                                straight_on = False
                                 bbattack.collect_cart(
                                     device, kill, log=log,
                                     save=save if args.foto else None)
@@ -933,10 +971,13 @@ def main() -> int:
                     take_break(adb, device, bank, kill,
                                with_emulator=not args.niente_memu)
                     clock.skip()            # the break is not play time
+                    straight_on = False
                     next_break = next_break_at()
                     log(f"   prossima pausa automatica dopo le "
                         f"{time.strftime('%H:%M', time.localtime(next_break))}\n")
                     continue
+                if farmed:
+                    continue        # the fast one: no pause between rounds
                 pause = random.uniform(PAUSE_MIN, PAUSE_MAX)
                 log(f"   pausa di {pause:.0f}s\n")
                 kill.sleep(pause)

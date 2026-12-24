@@ -34,10 +34,15 @@ from .vision.builders import find_build_button
 from .vision.chest import is_chest
 from .vision.dialog import INACTIVITY, OTHER_DEVICE, system_dialog
 from .vision.digits import DigitBank
+from .vision.window import close_button
 
 LADDER_ROUNDS = 18
 CHEST_TAPS = 12
 CHEST = "cassa premio"
+WINDOW = "finestra aperta"
+# Woods at the top left, with nothing on them: a tap there only lets go of
+# whatever building is selected.
+WOODS_TAP = (420, 60)
 # After the last tap the chest opens by itself before the green button
 # shows. Those frames are nothing known: look again rather than climb on.
 CHEST_OPENING = 6
@@ -66,6 +71,8 @@ def identify(frame, bank: DigitBank) -> str:
         return "menu evento"
     if on_attack_screen(frame, bank):
         return "attacco in corso"
+    if close_button(frame) is not None:
+        return WINDOW
     if green_button(frame) is not None:
         return "schermata con pulsante verde"
     if panelctl.panel_is_open(frame, bank):
@@ -178,6 +185,7 @@ def rescue(device, adb, bank: DigitBank, *, log=print, kill=None,
     blind_taps = 0
     widened = False
     opening = 0
+    closed = False
 
     for attempt in range(LADDER_ROUNDS):
         kill.check("recupero")
@@ -213,8 +221,24 @@ def rescue(device, adb, bank: DigitBank, *, log=print, kill=None,
             opening -= 1
             kill.sleep(1.5)
             continue
-        if where == "sconosciuta":
+        if where in ("sconosciuta", WINDOW):
             keep_unknown(frame, log=log)
+        if where == WINDOW:
+            # Its green button may spend gems. The X never does.
+            log("   la chiudo con la X, senza premere altro")
+            device.press(*close_button(frame))
+            closed = True
+            kill.sleep(2.5)
+            continue
+        if where == "sconosciuta" and closed \
+                and find_build_button(frame) is not None:
+            # The window is gone but its building is still selected, and the
+            # village is not recognised under that row of buttons.
+            log("   tolgo la selezione dall'edificio")
+            device.press(*WOODS_TAP)
+            closed = False
+            kill.sleep(1.5)
+            continue
 
         if where == "altro dispositivo":
             log("   un altro dispositivo e' entrato nel villaggio: lo lascio "

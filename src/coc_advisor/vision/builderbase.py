@@ -26,6 +26,7 @@ import cv2
 import numpy as np
 
 from .resources import find_counter_orbs
+from .window import close_button
 
 # -- which village -------------------------------------------------------
 
@@ -274,6 +275,8 @@ def result_screen(frame: np.ndarray) -> tuple[int, int] | None:
     left, right = RESULT_X
     box = frame[top:bottom, left:right]
     if box.size == 0 or bar_is_up(frame):
+        return None
+    if close_button(frame) is not None:     # a window: green may cost gems
         return None
     hsv = cv2.cvtColor(box, cv2.COLOR_BGR2HSV)
     green = (((hsv[:, :, 0] >= GREEN_H[0]) & (hsv[:, :, 0] <= GREEN_H[1])
