@@ -22,7 +22,9 @@ ATTACCHI_COSTRUTTORE = "attacchi_costruttore"   # the Builder Base's share
 SCARTATI = "villaggi_scartati"
 ORO = "oro_guadagnato"
 ELISIR = "elisir_guadagnato"
+NERO = "elisir_nero_guadagnato"
 SPESO = "risorse_spese"
+NERO_SPESO = "elisir_nero_speso"    # pets and laboratory: nothing spends yet
 RECUPERI = "recuperi"
 RIAVVII = "riavvii"
 # Seconds the bot was at work. Not a tile like the others: shown as a time,
@@ -36,12 +38,14 @@ LABELS = {
     SCARTATI: "villaggi scartati",
     ORO: "oro guadagnato",
     ELISIR: "elisir guadagnato",
+    NERO: "elisir nero guadagnato",
     SPESO: "risorse spese nei muri",
+    NERO_SPESO: "elisir nero speso",
     RECUPERI: "recuperi del cane da guardia",
     RIAVVII: "riavvii del gioco",
 }
-ORDER = (MURI, ATTACCHI, ATTACCHI_COSTRUTTORE, SCARTATI, ORO, ELISIR, SPESO,
-         RECUPERI, RIAVVII)
+ORDER = (MURI, ATTACCHI, ATTACCHI_COSTRUTTORE, SCARTATI, ORO, ELISIR, NERO,
+         SPESO, NERO_SPESO, RECUPERI, RIAVVII)
 
 
 def _today() -> str:

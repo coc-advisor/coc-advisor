@@ -177,7 +177,7 @@ MONO = ("Consolas", 12)
 
 ATTACCHI_CASA = "attacchi_casa"      # worked out, not on file: see counted()
 
-RATE, SOON = "muri_ora", "presto"    # tiles that are not a plain count
+RATE = "muri_ora"                    # a tile that is not a plain count
 DASHBOARD_TILES = (
     (RATE, "Muri all'ora", "\ue823", GREEN),
     (diario.MURI, "Muri", "\ue80a", GREEN, "migliorati oggi"),
@@ -194,12 +194,14 @@ FOOTNOTE = (
 HOME_TILES = (
     (RATE, "Muri all'ora", "\ue823", GREEN),
     (diario.MURI, "Muri migliorati", "\ue80a", GREEN),
+    (diario.SPESO, "Speso nei muri", "\ue80a", GOLD),
     (ATTACCHI_CASA, "Attacchi", "\ue7c1", RED),
     (diario.SCARTATI, "Villaggi saltati", "\ue893", MUTED),
-    (diario.SPESO, "Speso nei muri", "\ue80a", GOLD),
+    (diario.NERO_SPESO, "Elisir nero speso", "\ueb42", MUTED,
+     "famigli, truppe e pozioni"),
     (diario.ORO, "Oro guadagnato", "\uea3b", GOLD),
     (diario.ELISIR, "Elisir guadagnato", "\ueb42", ELIXIR),
-    (SOON, "Elisir nero", "\ueb42", MUTED),
+    (diario.NERO, "Elisir nero guadagnato", "\ueb42", MUTED),
 )
 # What an attack brings in on average (user, 23/12).
 AVERAGES = (
@@ -323,6 +325,124 @@ class Box(ctk.CTkFrame):
         self._canvas.place_forget()
 
 
+class Curtain:
+    """Shows only finished pictures of the window while it is being redrawn.
+
+    Every label and button is a window of its own to Windows, painted one
+    after the other. On a big screen that is seen: in a friend's video
+    (24/12) a new page came up in pieces over the old one for 130 ms, and
+    scrolling left the old words on top of the new. So a second window, that
+    lets clicks through, lies over the first with the last whole picture on
+    it; underneath the widgets repaint in peace, and then the result is
+    copied up in one go. WS_EX_COMPOSITED would be the usual way, but Tk
+    never stops repainting with it.
+
+    Where any of it is not possible, nothing covers anything.
+    """
+
+    STYLE = 0x80000 | 0x20 | 0x80 | 0x8000000   # layered, click-through,
+    POPUP = 0x80000000                          # no taskbar, no focus
+
+    def __init__(self, root) -> None:
+        self.root, self.window, self.up = root, None, False
+        self.busy, self.shown = False, 0.0
+        if sys.platform != "win32":
+            return
+        self.user = ctypes.WinDLL("user32")
+        self.gdi = ctypes.WinDLL("gdi32")
+        handle, number = ctypes.c_void_p, ctypes.c_int
+        for call, result, takes in (
+                (self.user.GetAncestor, handle, (handle, number)),
+                (self.user.GetDC, handle, (handle,)),
+                (self.user.ReleaseDC, number, (handle, handle)),
+                (self.user.ShowWindow, number, (handle, number)),
+                (self.user.CreateWindowExW, handle, (
+                    ctypes.c_uint32, ctypes.c_wchar_p, ctypes.c_wchar_p,
+                    ctypes.c_uint32, number, number, number, number,
+                    handle, handle, handle, handle)),
+                (self.user.UpdateLayeredWindow, number, (
+                    handle, handle, handle, handle, handle, handle,
+                    ctypes.c_uint32, handle, ctypes.c_uint32)),
+                (self.gdi.CreateCompatibleDC, handle, (handle,)),
+                (self.gdi.CreateCompatibleBitmap, handle,
+                 (handle, number, number)),
+                (self.gdi.SelectObject, handle, (handle, handle)),
+                (self.gdi.DeleteObject, number, (handle,)),
+                (self.gdi.DeleteDC, number, (handle,)),
+                (self.gdi.BitBlt, number, (
+                    handle, number, number, number, number, handle, number,
+                    number, ctypes.c_uint32))):
+            call.restype, call.argtypes = result, takes
+
+    def _copy(self) -> bool:
+        """Put the window, as it is now, on the curtain."""
+        self.shown = time.time()
+        wide, high = self.root.winfo_width(), self.root.winfo_height()
+        inner = self.root.winfo_id()
+        if self.window is None:
+            self.window = self.user.CreateWindowExW(
+                self.STYLE, "Static", None, self.POPUP, 0, 0, 1, 1,
+                self.user.GetAncestor(inner, 2), None, None, None)
+            if not self.window:
+                return False
+        source = self.user.GetDC(inner)
+        memory = self.gdi.CreateCompatibleDC(source)
+        picture = self.gdi.CreateCompatibleBitmap(source, wide, high)
+        before = self.gdi.SelectObject(memory, picture)
+        pair = ctypes.c_long * 2
+        done = self.gdi.BitBlt(memory, 0, 0, wide, high, source, 0, 0,
+                               0x00CC0020)
+        done = done and self.user.UpdateLayeredWindow(
+            self.window, None,
+            pair(self.root.winfo_rootx(), self.root.winfo_rooty()),
+            pair(wide, high), memory, pair(0, 0), 0, None, 4)
+        self.gdi.SelectObject(memory, before)
+        self.gdi.DeleteObject(picture)
+        self.gdi.DeleteDC(memory)
+        self.user.ReleaseDC(inner, source)
+        return bool(done)
+
+    def close(self) -> None:
+        """Cover the window with what it shows now."""
+        if self.up or sys.platform != "win32" \
+                or not self.root.winfo_viewable() \
+                or self.root.state() == "iconic":
+            return
+        if self._copy():
+            self.user.ShowWindow(self.window, 8)        # without focus
+            self.up = True
+
+    def _settle(self) -> None:
+        """Let everything underneath repaint."""
+        self.busy = True
+        try:
+            self.root.update()
+        finally:
+            self.busy = False
+
+    def show(self) -> None:
+        """A step is ready underneath: copy it up, whole."""
+        if self.up and not self.busy:
+            self._settle()
+            if self.up:
+                self._copy()
+
+    def open(self) -> None:
+        """All done: uncover the window, already repainted."""
+        if not self.up:
+            return
+        if not self.busy:
+            self._settle()
+        if self.up:
+            self.user.ShowWindow(self.window, 0)
+            self.up = False
+
+    def check(self) -> None:
+        """Once a second: never leave an old picture over a live window."""
+        if self.up and not self.busy and time.time() - self.shown > 1:
+            self.open()
+
+
 class Scroller(ctk.CTkScrollableFrame):
     """The wheel glides instead of jumping.
 
@@ -334,9 +454,26 @@ class Scroller(ctk.CTkScrollableFrame):
 
     NOTCH, GLIDE = 90, 0.06      # pixels; seconds to cover two thirds of it
 
-    def __init__(self, parent, **options) -> None:
+    def __init__(self, parent, curtain: Curtain, **options) -> None:
         super().__init__(parent, **options)
+        self.curtain = curtain
+        self._resting = None
+        self._scrollbar.configure(command=self._dragged)
         self._goal, self._moving, self._last = 0.0, None, 0.0
+
+    def _dragged(self, *where) -> None:
+        """The bar on the right, pulled: whole pictures here too."""
+        self.curtain.close()
+        self._parent_canvas.yview(*where)
+        self.curtain.show()
+        if self._resting is not None:
+            self.after_cancel(self._resting)
+        self._resting = self.after(150, self._rested)
+
+    def _rested(self) -> None:
+        self._resting = None
+        if self._moving is None:
+            self.curtain.open()
 
     def _height(self) -> float:
         box = self._parent_canvas.bbox("all")
@@ -356,6 +493,7 @@ class Scroller(ctk.CTkScrollableFrame):
         self._goal = min(max(0.0, self._goal - step),
                          (1.0 - bottom + top) * tall)
         if self._moving is None:
+            self.curtain.close()
             self._glide()
 
     def _glide(self) -> None:
@@ -368,12 +506,15 @@ class Scroller(ctk.CTkScrollableFrame):
         if abs(left) < 2:
             self._parent_canvas.yview_moveto(self._goal / tall)
             self._moving = None
+            self.curtain.open()
             return
         move = left * share
         if abs(move) < 1:
             move = math.copysign(1, left)
         self._parent_canvas.yview_moveto((here + move) / tall)
-        self._moving = self.after(12, self._glide)
+        self._moving = "now"        # a notch arriving meanwhile only adds up
+        self.curtain.show()
+        self._moving = self.after(4, self._glide)
 
 
 def write(widget, **options) -> None:
@@ -605,6 +746,7 @@ class NumberField(ctk.CTkFrame):
 class Launcher:
     def __init__(self, root) -> None:
         self.root = root
+        self.curtain = Curtain(root)
         root.title("coc-advisor")
         root.configure(fg_color=BG)
         # Sized for the screen it is on: at 125% a 1080p one is only 864
@@ -703,6 +845,13 @@ class Launcher:
 
     def _show_page(self, name: str) -> None:
         self.page = name
+        self.curtain.close()
+        try:
+            self._raise_page(name)
+        finally:
+            self.curtain.open()
+
+    def _raise_page(self, name: str) -> None:
         self.pages[name].lift()
         self.root.focus_set()        # not on a field that is now covered
         for other, item in self.nav.items():
@@ -723,7 +872,7 @@ class Launcher:
 
     def _scrolling(self, page):
         body = Scroller(
-            page, fg_color=BG, corner_radius=0, scrollbar_button_color=LINE,
+            page, self.curtain, fg_color=BG, corner_radius=0, scrollbar_button_color=LINE,
             scrollbar_button_hover_color=MUTED)
         body.pack(fill="both", expand=True)
         return body
@@ -784,11 +933,7 @@ class Launcher:
         value.pack(anchor="w", padx=pad + 2, pady=(2, 0))
         note = label(tile, under, font=UI_TINY, colour=MUTED, height=16)
         note.pack(anchor="w", padx=pad + 2, pady=(0, pad - 4))
-        if key == SOON:
-            value.configure(text="Coming soon", font=UI_SECTION,
-                            text_color=GOLD)
-            note.configure(text="famigli, truppe e pozioni")
-        elif key == RATE:
+        if key == RATE:
             self.rates.append((value, note))
         else:
             self.tiles.append((key, value))
@@ -841,7 +986,7 @@ class Launcher:
         self._heading(page, HOME)
         body = self._scrolling(page)
         label(body, "Oggi", font=UI_SECTION).pack(anchor="w", pady=(0, 8))
-        self._tiles(body, HOME_TILES, 4)
+        self._tiles(body, HOME_TILES, 3)
         self._build_averages(body)
 
         attack = self._card(body, STRATEGY_TITLE)
@@ -1269,6 +1414,7 @@ class Launcher:
 
     def _tick(self) -> None:
         """Once a second: the running time and what is left on the timer."""
+        self.curtain.check()
         if self.process is not None:
             self._show_state(self.state)
             self._show_countdown()

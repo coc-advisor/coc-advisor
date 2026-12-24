@@ -728,6 +728,9 @@ def one_attack_round(device, adb, bank, kill, args, save) -> None:
         log(f"   elisir nero: {money(before.get('dark_elixir'))} -> "
             f"{money(after.get('dark_elixir'))}   "
             f"gemme: {money(before.get('gems'))} -> {money(after.get('gems'))}")
+        was, now = before.get("dark_elixir"), after.get("dark_elixir")
+        if was is not None and now is not None and now > was:
+            diario.add(diario.NERO, now - was)
         note_gems(after)
 
 
