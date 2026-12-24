@@ -178,8 +178,10 @@ ATTACCHI_CASA = "attacchi_casa"      # worked out, not on file: see counted()
 RATE, SOON = "muri_ora", "presto"    # tiles that are not a plain count
 DASHBOARD_TILES = (
     (RATE, "Muri all'ora", "\ue823", GREEN),
-    (ATTACCHI_CASA, "Attacchi principale", "\ue80f", GOLD),
-    (diario.ATTACCHI_COSTRUTTORE, "Attacchi secondario", "\ue90f", BLUE),
+    (diario.MURI, "Muri", "\ue80a", GREEN, "migliorati oggi"),
+    (ATTACCHI_CASA, "Attacchi", "\ue80f", GOLD, "villaggio principale"),
+    (diario.ATTACCHI_COSTRUTTORE, "Attacchi", "\ue90f", BLUE,
+     "villaggio secondario"),
     (diario.TEMPO, "Tempo di gioco", "\ue916", GOLD),
 )
 # Worth having at hand when something looks off, not worth a tile.
@@ -400,6 +402,10 @@ class NumberField(ctk.CTkFrame):
         super().__init__(parent, fg_color=FIELD, corner_radius=8)
         self.var, self.step, self.low, self.high = var, step, low, high
         self.enabled = True
+        # Set by `between`: limits that follow another number, and what to
+        # say, in red in place of the note, when one of them stops a value.
+        self.bounds = None
+        self.note, self.note_text = None, ""
         self._held = None
         self.text = tk.StringVar(value=spaced(var.get()))
         self.minus = self._button("\u2212", -1)
@@ -458,12 +464,31 @@ class NumberField(ctk.CTkFrame):
     def limits(self, *, step: int, low: int, high: int) -> None:
         self.step, self.low, self.high = step, low, high
 
+    def between(self, bounds) -> None:
+        """`bounds()` gives (low, high, why), read afresh at every change."""
+        self.bounds = bounds
+
+    def _fit(self, value: int) -> int:
+        """Keep it within range, and say so when another number is why."""
+        fitted = max(self.low, min(self.high, value))
+        why = ""
+        if self.bounds is not None:
+            low, high, words = self.bounds()
+            allowed = max(low, min(high, fitted))
+            why = words if allowed != fitted else ""
+            fitted = allowed
+        # Leaving the field reads it again: that must not wipe the warning.
+        if self.note is not None and (why or fitted != self.var.get()):
+            self.note.configure(text=why or self.note_text,
+                                text_color=RED if why else MUTED)
+        return fitted
+
     def commit(self) -> int | None:
         """Read what is typed, keep it within range; None if it is empty."""
         value = self._read()
         if value is None:
             return None
-        value = max(self.low, min(self.high, value))
+        value = self._fit(value)
         self.var.set(value)
         self._show()
         return value
@@ -474,7 +499,7 @@ class NumberField(ctk.CTkFrame):
         value = self._read()
         if value is None:
             value = self.var.get()
-        value = max(self.low, min(self.high, value + sign * self.step))
+        value = self._fit(value + sign * self.step)
         self.var.set(value)
         self._show()
         return "break"
@@ -647,14 +672,14 @@ class Launcher:
             grid.grid_columnconfigure(column, uniform="tile",
                                       weight=5 if column < last else 6)
             self._tile(grid, *tile, number=UI_BIG if column < last
-                       else UI_HERO, title=UI_SMALL, pad=16).grid(
+                       else UI_HERO, title=UI_SMALL, pad=14).grid(
                 row=0, column=column, sticky="nsew",
                 padx=(0 if column == 0 else 5, 0 if column == last else 5))
         self.footnote = label(parent, font=UI_SMALL, colour=DIM)
         self.footnote.pack(anchor="w", padx=4, pady=(6, 10))
 
-    def _tile(self, grid, key: str, text: str, icon: str, colour: str, *,
-              number=UI_NUMBER, title=UI_TILE, pad: int = 12):
+    def _tile(self, grid, key: str, text: str, icon: str, colour: str,
+              under: str = "", *, number=UI_NUMBER, title=UI_TILE, pad: int = 12):
         tile = ctk.CTkFrame(grid, fg_color=FIELD, corner_radius=12,
                             border_width=1, border_color=LINE)
         top = ctk.CTkFrame(tile, fg_color="transparent")
@@ -664,7 +689,7 @@ class Launcher:
         label(top, text.upper(), font=title, colour=MUTED).pack(side="left")
         value = label(tile, "—", font=number, height=number[1] + 11)
         value.pack(anchor="w", padx=pad + 2, pady=(2, 0))
-        note = label(tile, font=UI_TINY, colour=MUTED, height=16)
+        note = label(tile, under, font=UI_TINY, colour=MUTED, height=16)
         note.pack(anchor="w", padx=pad + 2, pady=(0, pad - 4))
         if key == SOON:
             value.configure(text="Coming soon", font=UI_SECTION,
@@ -896,8 +921,10 @@ class Launcher:
         words.pack(side="left")
         label(words, title, font=UI_BOLD).pack(anchor="w")
         if note:
-            label(words, note, font=UI_SMALL, colour=MUTED, wrap=520).pack(
-                anchor="w")
+            field.note = label(words, note, font=UI_SMALL, colour=MUTED,
+                               wrap=520)
+            field.note.pack(anchor="w")
+            field.note_text = note
         return field
 
     def _build_settings(self, page) -> None:
@@ -910,13 +937,23 @@ class Launcher:
         self._number(home, "Elisir del nemico, almeno", self.min_elixir,
                      "Ne basta uno dei due. Dopo 15 villaggi sotto soglia "
                      "attacca comunque.", **money)
-        self._number(home, "Risorse da lasciare in cassa", self.min_storage,
-                     "Oro ed elisir che il bot non spende mai nei muri.",
-                     **money)
-        self._number(home, "Raffica di muri sopra", self.burst_above,
-                     "Oltre questa cifra migliora un muro dopo l'altro, "
-                     "finché non torna alle risorse da lasciare in cassa.",
-                     step=STEP, low=1_000_000, high=20_000_000)
+        self.keep_field = self._number(
+            home, "Risorse da lasciare in cassa", self.min_storage,
+            "Oro ed elisir che il bot non spende mai nei muri.", **money)
+        self.burst_field = self._number(
+            home, "Raffica di muri sopra", self.burst_above,
+            "Oltre questa cifra migliora un muro dopo l'altro, "
+            "finché non torna alle risorse da lasciare in cassa.",
+            step=STEP, low=1_000_000, high=20_000_000)
+        # The floor stays at least one step under the burst, from either side.
+        self.keep_field.between(lambda: (
+            0, self.burst_above.get() - STEP,
+            f"Al massimo {spaced(self.burst_above.get() - STEP)}: deve "
+            f"restare sotto la raffica di muri."))
+        self.burst_field.between(lambda: (
+            self.min_storage.get() + STEP, 20_000_000,
+            f"Almeno {spaced(self.min_storage.get() + STEP)}: deve restare "
+            f"sopra le risorse da lasciare in cassa."))
 
         self._card(body, BUILDER, "Per ora niente da regolare: attacca il "
                    "primo avversario che trova.")
@@ -950,6 +987,8 @@ class Launcher:
                            (self.breaks_on, True), (self.stay_awake, True),
                            (self.handle_memu, True)):
             var.set(value)
+        for field in (self.keep_field, self.burst_field):
+            field.note.configure(text=field.note_text, text_color=MUTED)
 
     # -- bottom left: in reach from every page ----------------------------
 
@@ -1192,6 +1231,11 @@ class Launcher:
                     var.get()
                 except (tk.TclError, ValueError, TypeError):
                     pass
+        # Saved before the two were tied together: move the burst, never
+        # the floor, so that nothing more gets spent than was asked for.
+        self.min_storage.set(min(self.min_storage.get(), 20_000_000 - STEP))
+        if self.burst_above.get() < self.min_storage.get() + STEP:
+            self.burst_above.set(self.min_storage.get() + STEP)
 
     def _save(self) -> None:
         try:
@@ -1250,17 +1294,21 @@ class Launcher:
                          "accendilo, oppure scegli il principale.")
             self._show_page(BUILDER)
             return
+        # Before the numbers are read for good: reading them would quietly
+        # lower the floor, and the bot would spend more than was typed.
+        keep, burst = self.keep_field._read(), self.burst_field._read()
+        if None not in (keep, burst) and burst < keep + STEP:
+            self._notify("Le risorse da lasciare in cassa devono restare "
+                         "sotto la raffica di muri: abbassale, oppure alza "
+                         "la raffica.")
+            self._show_page(SETTINGS)
+            return
         if any(field.commit() is None for field in self.fields):
             self._notify("Un numero è vuoto: scrivilo e riprova.")
             return
         if self.timer_on.get() and not self.timer_minutes():
             self._notify("Lo spegnimento automatico è acceso ma segna zero: "
                          "scrivi ore o minuti, oppure spegnilo.")
-            return
-        if at_home and self.burst_above.get() <= self.min_storage.get():
-            self._notify("La raffica di muri deve partire sopra le risorse da "
-                         "lasciare in cassa: alza \"Raffica di muri sopra\".")
-            self._show_page(SETTINGS)
             return
         self._notify("")
         self._save()
@@ -1424,8 +1472,8 @@ class Launcher:
         for number, note in self.rates:
             number.configure(text=rate or "—")
             note.configure(
-                text="da quando l'hai avviato" if session else
-                "media di oggi" if rate else "stima dopo 20 min di gioco")
+                text="dall'ultimo avvio" if session else
+                "media di oggi" if rate else "dopo 20 min di gioco")
 
     def _on_close(self) -> None:
         if self.process is not None:

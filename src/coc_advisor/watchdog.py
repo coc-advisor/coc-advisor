@@ -31,11 +31,16 @@ from .battlectl import CENTRE_TAP, on_attack_screen
 from .safety import NullSwitch
 from .vision.battle import find_event_menu, find_return_home
 from .vision.builders import find_build_button
+from .vision.chest import is_chest
 from .vision.dialog import INACTIVITY, OTHER_DEVICE, system_dialog
 from .vision.digits import DigitBank
 
 LADDER_ROUNDS = 18
 CHEST_TAPS = 12
+CHEST = "cassa premio"
+# After the last tap the chest opens by itself before the green button
+# shows. Those frames are nothing known: look again rather than climb on.
+CHEST_OPENING = 6
 BATTLE_PATIENCE = 220.0        # a battle runs three minutes at most
 RESTART_WAIT = 30.0
 RESTART_POLL = 5.0
@@ -53,6 +58,8 @@ def identify(frame, bank: DigitBank) -> str:
         return "altro dispositivo"
     if dialog == INACTIVITY:
         return "disconnesso per inattivita'"
+    if is_chest(frame):
+        return CHEST
     if panelctl.look(frame, bank).name == "villaggio":
         return "villaggio"
     if find_event_menu(frame) is not None:
@@ -170,6 +177,7 @@ def rescue(device, adb, bank: DigitBank, *, log=print, kill=None,
     kill = kill or NullSwitch()
     blind_taps = 0
     widened = False
+    opening = 0
 
     for attempt in range(LADDER_ROUNDS):
         kill.check("recupero")
@@ -192,6 +200,19 @@ def rescue(device, adb, bank: DigitBank, *, log=print, kill=None,
                 after()
             return True
         log(f"   schermata: {where}")
+        if where == CHEST:
+            # Four taps, one for each rolling pin along the bottom. One at a
+            # time, each on a fresh look, so none lands on what comes after.
+            log("   tocco la cassa")
+            device.press(*CENTRE_TAP)
+            kill.sleep(1.5)
+            opening = CHEST_OPENING
+            continue
+        if where == "sconosciuta" and opening:
+            log("   la cassa si sta aprendo: aspetto")
+            opening -= 1
+            kill.sleep(1.5)
+            continue
         if where == "sconosciuta":
             keep_unknown(frame, log=log)
 
@@ -277,8 +298,8 @@ def rescue(device, adb, bank: DigitBank, *, log=print, kill=None,
         device.press(*CENTRE_TAP)
         kill.sleep(3.0)
         blind_taps += 1
-        # A reward chest after a battle wants a tap per key, then Continue
-        # -- and a restart brings it straight back, so giving up early on it
+        # A reward chest that `is_chest` does not know (another season, another
+        # backdrop) wants a tap per key, then Continue -- and a restart brings it straight back, so giving up early on it
         # loops for ever (it stopped a run twice in a row). With no village
         # HUD on screen the middle is a chest or a dialog, so keep tapping.
         # On the village a tap selects a building, so stop early there.
