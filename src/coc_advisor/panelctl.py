@@ -490,6 +490,9 @@ FILTER_RESOURCE = {
     "elixir": (795, 180, 212, 73),
     "dark_elixir": (1024, 180, 212, 73),
 }
+# In the laboratory's tab there is no gold, and the others move up one.
+FILTER_LAB = {"elixir": FILTER_RESOURCE["gold"],
+              "dark_elixir": FILTER_RESOURCE["elixir"]}
 FILTER_SORT = {False: (567, 548, 210, 74), True: (795, 548, 212, 74)}
 # The six "Type" buttons. Any of them lit hides the walls from the list, so
 # the bot wants them all off.
@@ -542,9 +545,10 @@ def filter_centre(rect: tuple[int, int, int, int]) -> Target:
     return Target(x + w // 2, y + h // 2, min(w, h) // 4)
 
 
-def read_filter(frame: np.ndarray) -> tuple[str | None, bool | None]:
+def read_filter(frame: np.ndarray, resources: dict = FILTER_RESOURCE
+                ) -> tuple[str | None, bool | None]:
     """Which resource and which sorting the open filter dialog has chosen."""
-    resource = next((name for name, rect in FILTER_RESOURCE.items()
+    resource = next((name for name, rect in resources.items()
                      if _is_lit(frame, rect)), None)
     cheapest = next((flag for flag, rect in FILTER_SORT.items()
                      if _is_lit(frame, rect)), None)

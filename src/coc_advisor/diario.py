@@ -161,6 +161,48 @@ def recover_builder_attacks(path: Path | None = None) -> None:
         _write(path, data)
 
 
+def skipped_in(log_text: str) -> int:
+    """Villages left behind in one day's log, up to midnight.
+
+    Another loot after a Next: the same one again means it did nothing.
+    """
+    found, last, loot, pressed = 0, "", None, False
+    for line in log_text.splitlines():
+        stamp = line[:8]
+        if re.fullmatch(r"\d\d:\d\d:\d\d", stamp):
+            if last[:2] == "23" and stamp[:2] == "00":
+                break
+            last = stamp
+        if "premo Next" in line:
+            pressed = True
+        elif " bottino: " in line:
+            seen = line.split(" bottino: ", 1)[1].strip()
+            found += pressed and seen != loot
+            loot, pressed = seen, False
+    return found
+
+
+def recover_skipped(path: Path | None = None) -> None:
+    """Put right the days on which hardly any skipped village was counted.
+
+    Until 25/12 only a search that broke off was. The log has them all.
+    """
+    path = Path(path or DEFAULT_PATH)
+    data = load(path)
+    changed = False
+    for day, counts in data.items():
+        log_file = path.parent / f"log-{day}.txt"
+        if not log_file.exists():
+            continue
+        found = skipped_in(
+            log_file.read_text(encoding="utf-8", errors="replace"))
+        if found > int(counts.get(SCARTATI, 0)):
+            counts[SCARTATI] = found
+            changed = True
+    if changed:
+        _write(path, data)
+
+
 def today(path: Path | None = None) -> dict:
     return load(path).get(_today(), {})
 

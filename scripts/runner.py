@@ -32,8 +32,8 @@ import cv2
 HERE = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(HERE / "src"))
 
-from coc_advisor import (battlectl, bbattack, diario, edrag, panelctl, sveglia,
-                         upgrade, wallctl, watchdog)
+from coc_advisor import (battlectl, bbattack, darkctl, diario, edrag, panelctl,
+                         sveglia, upgrade, wallctl, watchdog)
 from coc_advisor.vision import builderbase as bb
 from coc_advisor.device import memu
 from coc_advisor.device.adb import Adb, AdbError, NoPicture
@@ -257,6 +257,17 @@ def builder_checks(adb, device, bank, kill) -> bool:
     ok &= report("pulsante d'attacco al suo posto", True,
                  f"asce a {bbattack.BATTLE_BUTTON}")
     return bool(ok)
+
+
+def dark_round(what, device, bank, kill, args, save) -> None:
+    """A look at the pets or the laboratory, if due. Then on with the round."""
+    if not what.is_due():
+        return
+    outcome, spent = darkctl.one_upgrade(
+        what, device, bank, kill, args.yes, save, log=log)
+    what.looked(outcome)
+    if spent > 0:
+        diario.add(diario.NERO_SPESO, spent)
 
 
 def one_wall_round(device, adb, bank, kill, args, save) -> None:
@@ -692,11 +703,11 @@ def one_attack_round(device, adb, bank, kill, args, save) -> None:
             diario.add(diario.RECUPERI)
         return
 
-    skipped_before = 0
-    loot = battlectl.find_village(device, bank, limits, kill=kill, log=log)
+    loot = battlectl.find_village(
+        device, bank, limits, kill=kill, log=log,
+        on_skip=lambda: diario.add(diario.SCARTATI))
     if loot is None:
         log("   la schermata d'attacco e' sparita durante la ricerca")
-        diario.add(diario.SCARTATI, max(1, skipped_before))
         if rescue_home(device, adb, bank, kill):
             diario.add(diario.RECUPERI)
         return
@@ -772,6 +783,11 @@ def main() -> int:
                     help="attacca nella Base del Costruttore invece che nel "
                          "villaggio principale")
     ap.add_argument("--muri", action="store_true")
+    ap.add_argument("--famigli", action="store_true",
+                    help="migliora i famigli con l'elisir nero, uno alla volta")
+    ap.add_argument("--laboratorio", action="store_true",
+                    help="migliora la truppa o l'incantesimo piu' caro in "
+                         "elisir nero, se il laboratorio e' libero")
     ap.add_argument("--min-gold", type=int, default=400_000)
     ap.add_argument("--min-elixir", type=int, default=400_000)
     ap.add_argument("--min-storage", type=int, default=wallctl.MIN_STORAGE)
@@ -825,6 +841,8 @@ def main() -> int:
     log(f"log anche su {path.relative_to(HERE)}")
     log(f"attacco: {'SI' if args.attacca else 'no'}    "
         f"muri: {'SI' if args.muri else 'no'}    "
+        f"famigli: {'SI' if args.famigli else 'no'}    "
+        f"laboratorio: {'SI' if args.laboratorio else 'no'}    "
         f"{'SPENDE DAVVERO' if args.yes else 'PROVA A VUOTO'}")
     log(f"soglie attacco: oro {money(args.min_gold)}  "
         f"elisir {money(args.min_elixir)}")
@@ -870,7 +888,8 @@ def main() -> int:
         return 12
 
     log("\ncontrolli:")
-    if args.attacca_costruttore and (args.attacca or args.muri):
+    if args.attacca_costruttore and (args.attacca or args.muri
+                                     or args.famigli or args.laboratorio):
         log("attacco al secondo villaggio e lavoro nel primo non si possono "
             "fare insieme: scegline uno.")
         return 2
@@ -885,7 +904,8 @@ def main() -> int:
         return 12
     log("\ntutti i controlli passati.\n")
 
-    if not args.attacca and not args.muri and not args.attacca_costruttore:
+    if not (args.attacca or args.muri or args.famigli or args.laboratorio
+            or args.attacca_costruttore):
         log("nessuna funzione attiva: non c'e' niente da fare.")
         return 0
 
@@ -929,6 +949,10 @@ def main() -> int:
                     straight_on = False
                     with frames_checked(device, stop_at_dialog):
                         before_work = work_done()
+                        for wanted, what in ((args.laboratorio, darkctl.LAB),
+                                             (args.famigli, darkctl.PETS)):
+                            if wanted:
+                                dark_round(what, device, bank, kill, args, save)
                         if args.muri:
                             one_wall_round(device, adb, bank, kill, args, save)
                         if args.attacca and pause_point(args, kill):

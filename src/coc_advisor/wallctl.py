@@ -17,6 +17,7 @@ from . import panelctl, upgrade
 from .vision.builders import find_build_button, read_builders
 from .vision.popup import find_pay_faces
 from .vision.resources import read_counters
+from .vision.sections import FIRST_TAB, first_is_open
 
 NO_WALL, NO_PANEL, LOST = 11, 13, 12
 SETTLE = 2.2
@@ -87,15 +88,25 @@ def forget_filter() -> None:
 
 
 def set_filter(device, kill, resource: str, cheapest: bool = True,
-               *, log=print) -> bool:
+               *, log=print, lab: bool = False) -> bool:
     """Point the panel's filter at one resource, one sorting, any type.
+
+    `lab`: the laboratory's own, laid out differently and kept apart by the
+    game, so what is known of the walls' filter still holds.
 
     Whatever the player left selected, nothing at all included. Every button
     is read before it is pressed, because pressing one that is on turns it
     off, and read again afterwards: a tap can be lost.
     """
     global _left_on
-    _left_on = None                     # until it has been read back
+    buttons = panelctl.FILTER_LAB if lab else panelctl.FILTER_RESOURCE
+
+    def lit(shot):
+        # Said only when it matters: the default is the walls'.
+        return panelctl.read_filter(shot, buttons) if lab \
+            else panelctl.read_filter(shot)
+    if not lab:
+        _left_on = None                 # until it has been read back
     frame = device.screenshot()
     for _try in range(2):
         if panelctl.filter_is_open(frame):
@@ -109,12 +120,12 @@ def set_filter(device, kill, resource: str, cheapest: bool = True,
 
     wanted = (resource, cheapest)
     for _try in range(FILTER_TRIES):
-        got, types = panelctl.read_filter(frame), panelctl.lit_types(frame)
+        got, types = lit(frame), panelctl.lit_types(frame)
         if got == wanted and not types:
             break
         presses = list(types)
         if got[0] != resource:
-            presses.append(panelctl.FILTER_RESOURCE[resource])
+            presses.append(buttons[resource])
         if got[1] != cheapest:
             presses.append(panelctl.FILTER_SORT[cheapest])
         for rect in presses:
@@ -126,14 +137,14 @@ def set_filter(device, kill, resource: str, cheapest: bool = True,
         if not panelctl.filter_is_open(frame):
             log("   il pannello dei filtri si e' chiuso da solo")
             return False
-    got, types = panelctl.read_filter(frame), panelctl.lit_types(frame)
+    got, types = lit(frame), panelctl.lit_types(frame)
     device.press(*panelctl.FILTER_BUTTON)          # close the dialog
     kill.sleep(SETTLE)
     if got != wanted or types:
         log(f"   il filtro e' rimasto su {got}, volevo {wanted}"
             + (" (e un tipo e' ancora acceso)" if types else ""))
         return False
-    if resource == FIND_WITH:
+    if resource == FIND_WITH and not lab:
         _left_on = cheapest
     log(f"   filtro: {resource}, "
         f"{'dal piu\' economico' if cheapest else 'dal piu\' caro'}")
@@ -210,6 +221,24 @@ def was_paid(spent: int, cost: int) -> bool:
     return cost * 0.98 <= spent <= cost
 
 
+def to_buildings(device, kill, *, log=print) -> bool:
+    """Put the open panel on its first tab, the only one with the walls.
+
+    False only when another tab is open and stays open. If none can be told
+    to be, the panel is left as it is: the rows will say what they are.
+    """
+    for _try in range(3):
+        if first_is_open(device.screenshot()) is not False:
+            return True
+        log("   il menu Costruisci e' su un'altra sezione: torno alla prima")
+        device.press(*FIRST_TAB)
+        kill.sleep(SETTLE)
+    if first_is_open(device.screenshot()) is not False:
+        return True
+    log("   il menu Costruisci non torna alla prima sezione")
+    return False
+
+
 def close_panel(device, bank, kill, *, log=print) -> bool:
     """Shut the panel with its own X, and make sure the village is back.
 
@@ -244,6 +273,11 @@ def one_wall(device, bank, kill, pay: str, yes: bool, save,
     if not panelctl.panel_is_open(frame, bank):
         log("il pannello Costruisci non si e' aperto")
         return NO_PANEL
+    if first_is_open(frame) is False:
+        if not to_buildings(device, kill, log=log):
+            close_panel(device, bank, kill, log=log)
+            return NO_PANEL
+        frame = device.screenshot()
     # Try cheapest-first, then dearest-first. The panel only shows its top
     # rows, and sorted cheapest-first the gold list is all small buildings
     # -- the walls, at 200 000 and up, sit far below the fold. Elixir has

@@ -276,8 +276,8 @@ def same_loot(a: Loot | None, b: Loot) -> bool:
 
 
 def find_village(device, bank: DigitBank, limits: Thresholds, *, kill=None,
-                 log=print, max_skips: int = MAX_SKIPS, settle: float = 6.0
-                 ) -> Loot | None:
+                 log=print, max_skips: int = MAX_SKIPS, settle: float = 6.0,
+                 on_skip=None) -> Loot | None:
     """Press Next until a village clears the bar. Each press costs gold.
 
     After `max_skips` villages the last one is attacked anyway. Giving up
@@ -290,6 +290,9 @@ def find_village(device, bank: DigitBank, limits: Thresholds, *, kill=None,
     battle starts by itself. On 21/12 the bot went on pressing a button that
     was no longer there for three minutes. So when Next is gone, or has
     failed `MAX_STUCK` times, the village in front of us is attacked.
+
+    `on_skip` is called once for each village left behind: when another one
+    is really there, not when Next is pressed, which may do nothing.
     """
     kill = kill or NullSwitch()
     previous: Loot | None = None
@@ -307,6 +310,9 @@ def find_village(device, bank: DigitBank, limits: Thresholds, *, kill=None,
             kill.sleep(1.5)
             loot = read_loot_steady(device, bank, kill=kill)
         log(f"   bottino: {loot.describe()}")
+        if (on_skip is not None and previous is not None
+                and not same_loot(previous, loot)):
+            on_skip()
         if loot.worth_attacking(limits.gold, limits.elixir):
             return loot
         stuck = stuck + 1 if same_loot(previous, loot) else 0

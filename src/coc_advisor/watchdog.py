@@ -26,7 +26,7 @@ from __future__ import annotations
 import time
 from pathlib import Path
 
-from . import panelctl, wallctl
+from . import darkctl, panelctl, wallctl
 from .battlectl import CENTRE_TAP, on_attack_screen
 from .safety import NullSwitch
 from .vision.battle import find_event_menu, find_return_home
@@ -108,6 +108,7 @@ def restart_game(adb, device, bank: DigitBank, *, log=print,
     """
     log("   riavvio Clash of Clans")
     wallctl.forget_filter()
+    darkctl.ask()
     adb.force_stop(package)
     time.sleep(3.0)
     adb.launch(package)
@@ -195,6 +196,7 @@ def rescue(device, adb, bank: DigitBank, *, log=print, kill=None,
             log(f"   davanti c'e' {other}: Indietro, poi riavvio per intent")
             adb.back()
             kill.sleep(2.0)
+            darkctl.ask()
             adb.launch(package)
             kill.sleep(8.0)
             continue

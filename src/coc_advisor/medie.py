@@ -7,13 +7,16 @@ with the time and the gain for every attack since the first day.
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from datetime import date, timedelta
 from pathlib import Path
 
 LOG_DIR = Path(__file__).resolve().parents[2] / "stato"
 STAMP = re.compile(r"(\d\d):\d\d:\d\d  ")
 STARTED = "log anche su "                # the first thing a run writes
 GAIN = re.compile(r"   (gold|elixir): [\d ]+ -> [\d ]+ \(([+-]\d+)\)")
+# Dark elixir has a line of its own, after the other two, since 24/12.
+DARK = re.compile(r"   elisir nero: ([\d ]+|\?) -> ([\d ]+|\?)   ")
 
 
 @dataclass(frozen=True)
@@ -22,6 +25,8 @@ class Hour:
     attacks: int
     gold: int | None
     elixir: int | None
+    dark: int | None = None
+    dark_attacks: int = field(default=0, compare=False)  # behind `dark`
 
 
 def _runs(text: str) -> list[list[dict]]:
@@ -39,13 +44,26 @@ def _runs(text: str) -> list[list[dict]]:
         if last is not None and hour < last:
             days += 1                    # the run went past midnight
         last = hour
+        dark = DARK.match(said)
+        if dark is not None:
+            if runs[-1] and "closed" not in runs[-1][-1]:
+                attack = runs[-1][-1]
+                attack["closed"] = 1             # its last line
+                if "?" not in dark.groups():
+                    was, now = (int(n.replace(" ", "")) for n in dark.groups())
+                    # Not one drop more: the storage was full, and what the
+                    # village held is not known. Zero would be a lie.
+                    if now > was:
+                        attack["dark"] = now - was
+            continue
         gain = GAIN.match(said)
         if gain is None:
             continue
         name, amount = gain[1], max(0, int(gain[2]))    # as the tally does
         run = runs[-1]
         # Gold is written first, elixir right after: one attack.
-        if name == "gold" or not run or "elixir" in run[-1]:
+        if name == "gold" or not run or "elixir" in run[-1] \
+                or "closed" in run[-1]:
             run.append({"at": days * 24 + hour})
         run[-1][name] = amount
     return runs
@@ -60,7 +78,8 @@ def _by_hour(attacks: list[dict]) -> list[Hour]:
         values = [a[name] for a in some if name in a]
         return round(sum(values) / len(values)) if values else None
 
-    return [Hour(at, len(some), mean(some, "gold"), mean(some, "elixir"))
+    return [Hour(at, len(some), mean(some, "gold"), mean(some, "elixir"),
+                 mean(some, "dark"), sum("dark" in a for a in some))
             for at, some in sorted(hours.items())]
 
 
@@ -80,6 +99,26 @@ def _logs(folder: Path) -> list[tuple[float, list[list[dict]]]]:
             continue
         found.append((info.st_mtime, _read[path][1]))
     return found
+
+
+def dark_average(day: date | None = None,
+                 folder: Path | None = None) -> int | None:
+    """Dark elixir an attack brings in, that day or ever; None if unknown.
+
+    From the log and not from the tally, which cannot tell the attacks made
+    with a full storage from the others.
+    """
+    folder = Path(folder or LOG_DIR)
+    _logs(folder)
+    values = []
+    for path, (_mark, runs) in _read.items():
+        if path.parent != folder:
+            continue
+        for attack in (a for run in runs for a in run if "dark" in a):
+            if day is None or day == date.fromisoformat(path.stem[4:]) \
+                    + timedelta(days=attack["at"] // 24):
+                values.append(attack["dark"])
+    return round(sum(values) / len(values)) if values else None
 
 
 def last_run(folder: Path | None = None) -> list[Hour]:

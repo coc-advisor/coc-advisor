@@ -24,6 +24,7 @@ import threading
 import time
 import tkinter as tk
 from dataclasses import dataclass
+from datetime import date
 from pathlib import Path
 from tkinter import ttk
 
@@ -41,9 +42,6 @@ ATTACK_DEFAULT = 400_000
 KEEP_DEFAULT = 200_000
 BURST_DEFAULT = 8_000_000
 OTHER_DEVICE_DEFAULT = 8          # minutes
-# Shown under the walls, not working yet (user, 23/12). Dark elixir only.
-COMING_SOON = ("Miglioramento famigli (elisir nero)",
-               "Miglioramento truppe / pozioni (elisir nero)")
 LOG_LINES = 1500
 FARM_ROUNDS_DEFAULT = 10
 PAUSE_FILE = HERE / "stato" / "pausa"      # see pause_point in runner.py
@@ -196,7 +194,7 @@ HOME_TILES = (
     (diario.MURI, "Muri migliorati", "\ue80a", GREEN),
     (diario.SPESO, "Speso nei muri", "\ue80a", GOLD),
     (ATTACCHI_CASA, "Attacchi", "\ue7c1", RED),
-    (diario.SCARTATI, "Villaggi saltati", "\ue893", MUTED),
+    (diario.SCARTATI, "Villaggi scartati", "\ue893", MUTED),
     (diario.NERO_SPESO, "Elisir nero speso", "\ueb42", MUTED,
      "famigli, truppe e pozioni"),
     (diario.ORO, "Oro guadagnato", "\uea3b", GOLD),
@@ -207,6 +205,7 @@ HOME_TILES = (
 AVERAGES = (
     (diario.ORO, "Oro ad attacco", GOLD),
     (diario.ELISIR, "Elisir ad attacco", ELIXIR),
+    (diario.NERO, "Elisir nero ad attacco", MUTED),
 )
 TODAY, EVER = "Oggi", "Da sempre"
 CHART_HINT = "Passa sul grafico per leggere i valori di un'ora."
@@ -775,7 +774,8 @@ class Launcher:
         self.attack_on = tk.BooleanVar(value=True)
         self.builder_attack_on = tk.BooleanVar(value=True)
         self.walls_on = tk.BooleanVar(value=True)
-        self.coming_soon: list[ctk.CTkSwitch] = []
+        self.pets_on = tk.BooleanVar(value=False)
+        self.lab_on = tk.BooleanVar(value=False)
         self.strategy = tk.StringVar(value="edrag")
         self.builder_strategy = tk.StringVar(value="streghe")
         self.farm_rounds = tk.IntVar(value=FARM_ROUNDS_DEFAULT)
@@ -953,23 +953,6 @@ class Launcher:
                 anchor="w", padx=(46, 0))
         return switch
 
-    def _coming_soon(self, parent, text: str) -> None:
-        """An option on show but not written yet: off, and it stays off.
-
-        Not among `switches`, which come back on when the bot stops, and not
-        remembered: nothing reads it.
-        """
-        row = Box(parent)
-        row.pack(fill="x", pady=(10, 0))
-        switch = ctk.CTkSwitch(row, text=text, font=UI_BOLD,
-                               text_color=INK, text_color_disabled=MUTED,
-                               fg_color=LINE, progress_color=GOLD,
-                               button_color=MUTED, state="disabled")
-        switch.pack(side="left")
-        self.coming_soon.append(switch)
-        label(row, "Coming soon", font=UI_SMALL, colour=GOLD).pack(
-            side="left", padx=(14, 0))
-
     # -- the four pages ---------------------------------------------------
 
     def _build_dashboard(self, page) -> None:
@@ -995,8 +978,14 @@ class Launcher:
         upgrades = self._card(body, "Miglioramenti")
         self._switch(upgrades, "Migliora i muri", self.walls_on,
                      "Un muro a giro, con la risorsa più abbondante.")
-        for text in COMING_SOON:
-            self._coming_soon(upgrades, text)
+        self._switch(upgrades, "Migliora i famigli (elisir nero)", self.pets_on,
+                     "Il primo della lista, quando c'è un posto libero e "
+                     "l'elisir nero basta. Controlla a ogni riavvio del gioco.")
+        self._switch(upgrades, "Migliora truppe e incantesimi (elisir nero)",
+                     self.lab_on,
+                     "La truppa / incantesimo disponibile che costa di più, "
+                     "quando il laboratorio è libero. Controlla a ogni riavvio "
+                     "del gioco.")
         self._build_charts(body)            # last: looked at now and then
 
     def _build_averages(self, parent) -> None:
@@ -1007,7 +996,7 @@ class Launcher:
         for column, text in enumerate(heads, start=1):
             label(table, text, font=UI_SMALL, colour=MUTED).grid(
                 row=0, column=column, sticky="w")
-        for column in range(4):
+        for column in range(len(heads) + 1):
             table.grid_columnconfigure(column, weight=1, uniform="average")
         self.averages: dict[tuple[str, str], ctk.CTkLabel] = {}
         for row, when in enumerate((TODAY, EVER), start=1):
@@ -1024,7 +1013,8 @@ class Launcher:
         top = Box(card)
         top.pack(fill="x")
         label(top, "Risorse medie d'attacco, ora per ora", font=UI_SECTION).pack(side="left")
-        for mark, name, colour in (("■", "Elisir", ELIXIR_SERIES),
+        for mark, name, colour in (("◆", "Elisir nero", DARK_SERIES),
+                                   ("■", "Elisir", ELIXIR_SERIES),
                                    ("●", "Oro", GOLD_SERIES)):
             label(top, name, font=UI_SMALL).pack(side="right", padx=(4, 0))
             label(top, mark, font=UI_SMALL, colour=colour).pack(
@@ -1431,6 +1421,8 @@ class Launcher:
     def _remembered(self) -> dict:
         return {"villaggio": self.village,
                 "attacca": self.attack_on, "muri": self.walls_on,
+                "famigli": self.pets_on,
+                "laboratorio": self.lab_on,
                 "strategia": self.strategy,
                 "attacca_secondario": self.builder_attack_on,
                 "strategia_secondario": self.builder_strategy,
@@ -1498,6 +1490,10 @@ class Launcher:
                 command += ["--attacca", "--strategia", self.strategy.get()]
             if self.walls_on.get():
                 command.append("--muri")
+            if self.pets_on.get():
+                command.append("--famigli")
+            if self.lab_on.get():
+                command.append("--laboratorio")
         if self.breaks_on.get():
             command.append("--pause-auto")
         if self.stay_awake.get():
@@ -1680,7 +1676,13 @@ class Launcher:
             f"{shown(today, key)} {text}" for key, text in FOOTNOTE))
         for when, counts in ((TODAY, today), (EVER, ever())):
             for key, *_ in AVERAGES:
-                write(self.averages[when, key], text=per_attack(counts, key))
+                if key == diario.NERO:
+                    dark = medie.dark_average(
+                        date.today() if when == TODAY else None)
+                    text = "—" if dark is None else spaced(dark)
+                else:
+                    text = per_attack(counts, key)
+                write(self.averages[when, key], text=text)
             write(self.averages[when, ATTACCHI_CASA],
                   text=shown(counts, ATTACCHI_CASA))
         if self.history_open:
@@ -1785,16 +1787,17 @@ def history_rows(days: list[tuple[str, dict]]) -> list[tuple[str, list[str]]]:
     return rows
 
 
+DARK_SERIES = MUTED                     # the same grey as its drop
 GOLD_SERIES, ELIXIR_SERIES = "#c98500", "#c264d6"   # told apart by the colour-blind
 FEW_ATTACKS = 10                 # under this an hour's average is mostly luck
 
 
-def axis_steps(low: float, high: float) -> list[int]:
+def axis_steps(low: float, high: float, least: int = 50_000) -> list[int]:
     """Three to six round numbers that hold everything between the two."""
     span = max(high - low, 1)
-    step = next(s for s in (50_000, 100_000, 200_000, 250_000, 500_000,
+    step = next(s for s in (1_000, 2_000, 5_000, 10_000, 20_000, 50_000, 100_000, 200_000, 250_000, 500_000,
                             1_000_000, 2_000_000, 5_000_000, 10**9)
-                if span / s <= 4)
+                if s >= least and span / s <= 4)
     first = int(low // step) * step
     last = int(-(-high // step)) * step
     return list(range(first, max(last, first + step) + 1, step))
@@ -1808,9 +1811,15 @@ def short(value: int) -> str:
 
 
 class HourChart(tk.Canvas):
-    """Gold and elixir an attack brings in, one point for each hour."""
+    """What an attack brings in, one point for each hour.
+
+    Dark elixir comes by the thousand and the others by the hundred
+    thousand: on their scale it would be a flat line on the floor. So it has
+    a strip of its own underneath, with its own scale and the same hours.
+    """
 
     WIDTH, HEIGHT = 540, 190                # the width follows the window
+    GAP, STRIP = 24, 54                     # what the dark elixir adds
     LEFT, RIGHT, TOP, BOTTOM = 48, 58, 12, 40
 
     def __init__(self, parent, scale: float, on_hour) -> None:
@@ -1819,6 +1828,7 @@ class HourChart(tk.Canvas):
         super().__init__(parent, width=self.WIDTH * scale,
                          height=self.HEIGHT * scale, bg=PANEL,
                          highlightthickness=0)
+        self.high = self.HEIGHT
         self.columns: list[tuple[float, object]] = []
         self.bind("<Configure>", self._resized)
         self.bind("<Motion>", self._point)
@@ -1846,22 +1856,38 @@ class HourChart(tk.Canvas):
         hours = self.hours
         self.delete("all")
         self.columns = []
+        darks = [h.dark for h in hours if h.dark is not None]
+        high = self.HEIGHT + (self.GAP + self.STRIP if darks else 0)
+        if high != self.high:
+            self.high = high
+            self.configure(height=high * self.k)
         values = [v for h in hours for v in (h.gold, h.elixir) if v is not None]
         if not values:
-            self._text(self.wide / 2, self.HEIGHT / 2,
+            self._text(self.wide / 2, self.high / 2,
                        "Ancora nessun attacco finito.")
             return
         steps = axis_steps(min(values), max(values))
         left, right = self.LEFT, self.wide - self.RIGHT
         top, bottom = self.TOP, self.HEIGHT - self.BOTTOM
 
-        def height(value):
-            share = (value - steps[0]) / (steps[-1] - steps[0])
-            return bottom - share * (bottom - top)
+        def scale(steps, top, bottom, marks):
+            """Draw this scale; returns where on it a value goes."""
+            def height(value):
+                share = (value - steps[0]) / (steps[-1] - steps[0])
+                return bottom - share * (bottom - top)
+            for step in marks:
+                self._line(left, height(step), right, height(step), fill=LINE)
+                self._text(left - 8, height(step), short(step), anchor="e")
+            return height
 
-        for step in steps:
-            self._line(left, height(step), right, height(step), fill=LINE)
-            self._text(left - 8, height(step), short(step), anchor="e")
+        height = scale(steps, top, bottom, steps)
+        series = [("gold", GOLD_SERIES, height),
+                  ("elixir", ELIXIR_SERIES, height)]
+        if darks:
+            steps = axis_steps(min(darks), max(darks), 1_000)
+            top, bottom = bottom + self.GAP, bottom + self.GAP + self.STRIP
+            series.append(("dark", DARK_SERIES, scale(
+                steps, top, bottom, (steps[0], steps[-1]))))
         first, last = hours[0].hour, hours[-1].hour
         gap = (right - left - 24) / max(1, last - first)
 
@@ -1878,30 +1904,35 @@ class HourChart(tk.Canvas):
         self._text(left - 8, bottom + 26, "attacchi", anchor="e")
 
         ends = {}
-        for name, colour in (("gold", GOLD_SERIES), ("elixir", ELIXIR_SERIES)):
+        for name, colour, height in series:
             seen = [(h, across(h.hour), height(getattr(h, name)))
                     for h in hours if getattr(h, name) is not None]
             for (a, ax, ay), (b, bx, by) in zip(seen, seen[1:]):
                 if b.hour - a.hour == 1:       # no line over hours not played
                     self._line(ax, ay, bx, by, fill=colour,
                                width=max(2, round(2 * self.k)))
-            shape = self.create_oval if name == "gold" else self.create_rectangle
+            shape = {"gold": self.create_oval, "elixir": self.create_rectangle,
+                     "dark": self.create_polygon}[name]
             for h, x, y in seen:
-                few = h.attacks < FEW_ATTACKS
-                shape(*(v * self.k for v in (x - 4, y - 4, x + 4, y + 4)),
+                few = (h.dark_attacks if name == "dark"
+                       else h.attacks) < FEW_ATTACKS
+                box = ((x, y - 5, x + 5, y, x, y + 5, x - 5, y)
+                       if name == "dark" else (x - 4, y - 4, x + 4, y + 4))
+                shape(*(v * self.k for v in box),
                       fill=PANEL if few else colour,
                       outline=colour if few else PANEL,
                       width=max(2, round(1.5 * self.k)))
             if seen:
                 ends[name] = seen[-1][1:]
         # The names at the end of the lines, pushed apart if they touch.
-        if len(ends) == 2 and abs(ends["gold"][1] - ends["elixir"][1]) < 14:
+        if {"gold", "elixir"} <= set(ends) and abs(ends["gold"][1] - ends["elixir"][1]) < 14:
             middle = (ends["gold"][1] + ends["elixir"][1]) / 2
             up = 1 if ends["gold"][1] <= ends["elixir"][1] else -1
-            ends = {"gold": (ends["gold"][0], middle - 7 * up),
-                    "elixir": (ends["elixir"][0], middle + 7 * up)}
+            ends["gold"] = (ends["gold"][0], middle - 7 * up)
+            ends["elixir"] = (ends["elixir"][0], middle + 7 * up)
         for name, (x, y) in ends.items():
-            self._text(x + 10, y, {"gold": "Oro", "elixir": "Elisir"}[name],
+            self._text(x + 10, y, {"gold": "Oro", "elixir": "Elisir",
+                                    "dark": "Nero"}[name],
                        INK, anchor="w")
 
     def _point(self, event) -> None:
@@ -1912,7 +1943,7 @@ class HourChart(tk.Canvas):
             return
         x, hour = min(self.columns, key=lambda c: abs(c[0] - event.x))
         self.create_line(x, self.TOP * self.k, x,
-                         (self.HEIGHT - self.BOTTOM) * self.k,
+                         (self.high - self.BOTTOM) * self.k,
                          fill=MUTED, tags="mira")
         self.tag_lower("mira")
         self.on_hour(hour)
@@ -1923,7 +1954,9 @@ def hour_words(hour) -> str:
         return "?" if value is None else spaced(value)
     at = hour.hour % 24
     return (f"Dalle {at} alle {(at + 1) % 24}:  oro {money(hour.gold)}  ·  "
-            f"elisir {money(hour.elixir)}  ·  {hour.attacks} "
+            f"elisir {money(hour.elixir)}  ·  "
+            + (f"nero {money(hour.dark)}  ·  " if hour.dark is not None else "")
+            + f"{hour.attacks} "
             + ("attacco" if hour.attacks == 1 else "attacchi"))
 
 
@@ -1995,6 +2028,7 @@ def ahead_of_the_emulator() -> None:
 def main() -> int:
     ahead_of_the_emulator()
     diario.recover_builder_attacks()
+    diario.recover_skipped()
     ctk.set_appearance_mode("dark")
     root = ctk.CTk()
     app = Launcher(root)
